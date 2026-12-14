@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +33,21 @@ func TestDockerFollowerFiltersByLabelServerSide(t *testing.T) {
 	if err := f.scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	// scan decides synchronously which containers get a follower; the follower's request comes later.
+	f.mu.Lock()
+	ours, foreign := f.running["ours"], f.running["foreign"]
+	f.mu.Unlock()
+	if !ours || foreign {
+		t.Fatalf("followers: ours=%v foreign=%v", ours, foreign)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		arrived := slices.ContainsFunc(reqs, func(u string) bool { return strings.HasPrefix(u, "/containers/ours/") })
+		mu.Unlock()
+		if arrived {
+			break
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	q, _ := http.NewRequest(http.MethodGet, srv.URL+reqs[0], nil)

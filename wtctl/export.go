@@ -15,7 +15,6 @@ import (
 func exportMain(ctx context.Context, args []string, out io.Writer) error {
 	var o asCodeOpts
 	fs := o.flags("export")
-	fs.StringVar(&o.kinds, "kinds", "", "comma-separated kinds (default: all)")
 	fs.StringVar(&o.outDir, "out", "", "write one YAML file per resource into this directory")
 	c, err := o.client(fs, args)
 	if err != nil {

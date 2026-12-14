@@ -227,6 +227,7 @@ func dockerAttrs(c dockerContainer, env []string) map[string]string {
 	for k, v := range sink.Res(container.ResolveIdentity(env, c.Labels, nil, name).Resource()) {
 		attrs[k] = v
 	}
+	container.RouteAttr(attrs, c.Labels)
 	return attrs
 }
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -16,8 +18,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/watchtowerobservability/watchtower-cli/agent/sink"
@@ -71,10 +75,25 @@ func fixtureObjects() []runtime.Object {
 	return []runtime.Object{dep, rs, pod, node, job}
 }
 
-// start builds a cluster agent on the fake API and waits for its caches.
+// start builds a cluster agent on the fake API and waits for its caches and for every informer's
+// watch to be registered with the fake tracker: a write made between an informer's list and its
+// watch would be lost, so tests may write as soon as start returns.
 func start(t *testing.T, objs ...runtime.Object) (*cluster, *sink.Recorder, *fake.Clientset) {
 	t.Helper()
 	cs := fake.NewClientset(objs...)
+	var watching atomic.Int32
+	cs.PrependWatchReactor("*", func(a ktesting.Action) (bool, watch.Interface, error) {
+		var opts metav1.ListOptions
+		if wa, ok := a.(ktesting.WatchActionImpl); ok {
+			opts = wa.ListOptions
+		}
+		w, err := cs.Tracker().Watch(a.GetResource(), a.GetNamespace(), opts)
+		if err != nil {
+			return false, nil, err
+		}
+		watching.Add(1) // after the tracker has the watcher
+		return true, w, nil
+	})
 	f := informers.NewSharedInformerFactory(cs, 0)
 	rec := &sink.Recorder{}
 	c, syncs, err := newCluster(f, ClusterConfig{ClusterName: "prod", EventsPerSec: 100}, rec)
@@ -87,6 +106,8 @@ func start(t *testing.T, objs ...runtime.Object) (*cluster, *sink.Recorder, *fak
 	if !cache.WaitForCacheSync(ctx.Done(), syncs...) {
 		t.Fatal("caches did not sync")
 	}
+	started := len(f.WaitForCacheSync(ctx.Done())) // one entry per started informer
+	eventually(t, "every informer's watch", func() bool { return int(watching.Load()) >= started })
 	return c, rec, cs
 }
 
@@ -178,7 +199,6 @@ func TestEnvAndAnnotationsAreDroppedByTheTransform(t *testing.T) {
 
 func TestSpecChangeLogsObjectChange(t *testing.T) {
 	_, rec, cs := start(t, fixtureObjects()...)
-	time.Sleep(200 * time.Millisecond) // let the watches establish before the update
 	dep, err := cs.AppsV1().Deployments("shop").Get(context.Background(), "web", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -220,14 +240,8 @@ func TestEventsBecomeLogs(t *testing.T) {
 		Reason:         "Pulled", Type: corev1.EventTypeNormal, Message: "old news", Count: 1, LastTimestamp: old,
 	}
 	_, rec, cs := start(t, ev, stale)
-	time.Sleep(200 * time.Millisecond) // let the watches establish before the update below
 	eventually(t, "event log", func() bool { return len(rec.Snapshot()) > 0 })
-	time.Sleep(200 * time.Millisecond)
-	logs := rec.Snapshot()
-	if len(logs) != 1 {
-		t.Fatalf("only the recent event is reported at start-up, got %d records", len(logs))
-	}
-	l := logs[0]
+	l := rec.Snapshot()[0]
 	want := map[string]string{
 		"k8s.event.reason": "BackOff", "k8s.event.type": "Warning", "k8s.event.count": "3",
 		"k8s.event.object.kind": "Pod", "k8s.event.object.name": "web-7d9f8-abcde",
@@ -248,7 +262,16 @@ func TestEventsBecomeLogs(t *testing.T) {
 	if _, err := cs.CoreV1().Events("shop").Update(context.Background(), ev, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "repeat", func() bool { return len(rec.Snapshot()) == 2 })
+	// The repeat arrives on the same informer after both start-up events were judged, so once it
+	// is logged the records are complete: the recent event and its repeat, never the stale one.
+	var logs []sink.Sample
+	eventually(t, "repeat", func() bool {
+		logs = rec.Snapshot()
+		return logs[len(logs)-1].Attrs["k8s.event.count"] == "4"
+	})
+	if len(logs) != 2 || logs[0].Attrs["k8s.event.count"] != "3" {
+		t.Fatalf("only the recent event is reported at start-up, then its repeat; got %d records: %+v", len(logs), logs)
+	}
 }
 
 func TestEventRateLimit(t *testing.T) {
@@ -388,7 +411,12 @@ func TestNetworkPolicyChangeLogged(t *testing.T) {
 	}
 }
 
+// Runs on synctest's fake clock: the waits below are lease terms of fake time, not real sleeps.
 func TestLeaderElectionSingleActive(t *testing.T) {
+	synctest.Test(t, testLeaderElectionSingleActive)
+}
+
+func testLeaderElectionSingleActive(t *testing.T) {
 	cs := fake.NewClientset()
 	tm := Timing{LeaseDuration: 1500 * time.Millisecond, RenewDeadline: time.Second, RetryPeriod: 100 * time.Millisecond}
 	var active, peak, started atomic.Int32
@@ -412,11 +440,13 @@ func TestLeaderElectionSingleActive(t *testing.T) {
 	ctxB, stopB := context.WithCancel(context.Background())
 	defer stopB()
 	defer stopA()
-	go func() { _ = RunElected(ctxA, cs, "wt", "wt-cluster-agent", "a", tm, leadAs("a")) }()
-	go func() { _ = RunElected(ctxB, cs, "wt", "wt-cluster-agent", "b", tm, leadAs("b")) }()
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = RunElected(ctxA, cs, "wt", "wt-cluster-agent", "a", tm, leadAs("a")) })
+	wg.Go(func() { _ = RunElected(ctxB, cs, "wt", "wt-cluster-agent", "b", tm, leadAs("b")) })
 
 	eventually(t, "a leader", func() bool { return active.Load() == 1 })
-	time.Sleep(time.Second)
+	time.Sleep(10 * tm.LeaseDuration) // ten lease terms with both replicas contending
+	synctest.Wait()
 	if active.Load() != 1 || started.Load() != 1 {
 		t.Fatalf("exactly one replica may lead: active=%d started=%d", active.Load(), started.Load())
 	}
@@ -428,10 +458,14 @@ func TestLeaderElectionSingleActive(t *testing.T) {
 		stopB()
 	}
 	eventually(t, "failover", func() bool { return started.Load() == 2 })
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(10 * tm.LeaseDuration)
+	synctest.Wait()
 	if active.Load() != 1 || peak.Load() != 1 {
 		t.Fatalf("never two at once: active=%d max=%d", active.Load(), peak.Load())
 	}
+	stopA()
+	stopB()
+	wg.Wait() // the bubble ends with both electors gone
 }
 
 func TestKubeletSummaryParse(t *testing.T) {

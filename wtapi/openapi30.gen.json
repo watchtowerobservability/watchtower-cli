@@ -2601,7 +2601,7 @@
       "type": "array"
      },
      "warnings": {
-      "description": "Unknown placeholders, formatters and icons in the theme's action templates, each\n`{path, message}`. They never block (plan or apply) unless `?strict=true`, which makes them\na 422 with the same paths. Empty when there are none.",
+      "description": "Unknown placeholders, formatters and icons in the theme's action templates, each\n`{path, message}`. They never block (plan or apply) unless `?strict=true`, which makes them\na 422 with the same paths. Also `metadata_hidden` and `metadata_hidden_by_omission`.",
       "items": {
        "$ref": "#/components/schemas/ActivityThemeWarning"
       },
@@ -9008,7 +9008,7 @@
       "additionalProperties": {
        "$ref": "#/components/schemas/ActivityActionTemplate"
       },
-      "description": "Display template per action name (up to 500). A key ending in `.*` (for example\n`email.*`) is a prefix template for every action starting with the stem and a dot; an\nexact name wins over a prefix, and among prefixes the longest wins. A prefix key needs a\nnon-empty stem; any other `*` is rejected.",
+      "description": "Display template per action name (up to 2,000 entries; the whole theme up to 512 KB). A\nkey ending in `.*` (for example `email.*`) is a prefix template, one entry for every\naction starting with the stem and a dot (its label can use `{action.verb}`); an\nexact name wins over a prefix, and among prefixes the longest wins. A prefix key needs a\nnon-empty stem; any other `*` is rejected.",
       "nullable": true,
       "propertyNames": {
        "type": "string"
@@ -9156,7 +9156,7 @@
       "type": "boolean"
      },
      "showMetadata": {
-      "description": "Show `metadata` to viewers (default off: unset or `false` hides it). Off removes the\n`metadata` of the event, actor and targets from viewer rows, exports and streams, so\n`{metadata.*}`, `columns` and `detailFields` read empty; `q` filters and `failureReasons`\nstill use it. A theme saved without this key hides it; saving one that hides metadata but\nreferences `metadata.*` warns (never a 422, even when strict).",
+      "description": "Show `metadata` to viewers (default off: unset or `false` hides it). Off removes the\n`metadata` of the event, actor and targets from viewer rows, exports and streams, so\n`{metadata.*}`, `columns` and `detailFields` read empty; `q` filters and `failureReasons`\nstill use it. A theme saved without this key hides it. Saving one that hides metadata but\nreferences `metadata.*` warns with `metadata_hidden` (by itself never a 422, even with\n`?strict=true`). A save or publish that leaves the key out where the theme it replaces had\n`showMetadata: true` warns with `metadata_hidden_by_omission`, and is a 422 with\n`?strict=true`: send `true` to keep it or `false` to turn it off.",
       "nullable": true,
       "type": "boolean"
      },
@@ -9204,7 +9204,7 @@
       "description": "Published."
      },
      "warnings": {
-      "description": "Problems of the draft that never block a save, each `{path, message}`: low palette\ncontrast (`palette`), and placeholders, formatters or icons in `actions` the renderer does\nnot know (`actions.invoice.paid.label`), and a theme that hides `metadata` (`showMetadata`\nnot `true` once laid over the org default) while `detailFields`, `columns`, action\ntemplates or `fallbackTemplate` read `metadata.*` (`detailFields`: \"detailFields reference\nmetadata.status but showMetadata is off: viewers will not see it\"). With `?strict=true` the\ntemplate ones are a 422 on the write instead; the metadata one is always only a warning.",
+      "description": "Problems of the draft that never block a save, each `{path, message}`: low palette\ncontrast (`palette`), and placeholders, formatters or icons in `actions` the renderer does\nnot know (`actions.invoice.paid.label`), and a theme that hides `metadata` (`showMetadata`\nnot `true` once laid over the org default) while `detailFields`, `columns`, action\ntemplates or `fallbackTemplate` read `metadata.*` (`detailFields`: \"detailFields reference\nmetadata.status but showMetadata is off: viewers will not see it\"). With `?strict=true` the\ntemplate ones are a 422 on the write instead; the metadata one is always only a warning.\nA save or publish answer also lists `metadata_hidden_by_omission` (`showMetadata`) when the\nwrite left `showMetadata` out where the theme it replaces had `true`; with `?strict=true`\nthat write is a 422 instead.",
       "items": {
        "$ref": "#/components/schemas/ActivityThemeWarning"
       },
@@ -9278,7 +9278,7 @@
     "description": "A problem that does not stop a save: where it is and what is wrong.",
     "properties": {
      "code": {
-      "description": "A stable machine code: `unknown_placeholder`, `unknown_formatter`, `malformed_placeholder`,\n`unknown_icon`, `unknown_failure_reason_path`, `failure_reasons_without_path`,\n`low_contrast` or `metadata_hidden`. New codes may be added; match on the ones you know.",
+      "description": "A stable machine code: `unknown_placeholder`, `unknown_formatter`, `malformed_placeholder`,\n`unknown_icon`, `unknown_failure_reason_path`, `failure_reasons_without_path`,\n`low_contrast`, `metadata_hidden` or `metadata_hidden_by_omission`. New codes may be added;\nmatch on the ones you know.",
       "type": "string"
      },
      "message": {
@@ -27358,11 +27358,21 @@
       "description": "What changed after this deploy, before vs after (30 min each; `?window_min=` 5 to 240).",
       "type": "string"
      },
+     "last_started_at": {
+      "description": "The newest reported process start, when there is one.",
+      "nullable": true,
+      "type": "string"
+     },
      "project_id": {
       "type": "string"
      },
      "release_id": {
       "type": "string"
+     },
+     "restarts": {
+      "description": "Process starts reported for this deployment, the first one included: 1 after a normal\nstart, more when the service restarted on the same release. 0 when no process reported\na start (a deployment posted by CI only).",
+      "format": "int32",
+      "type": "integer"
      },
      "rolled_back_at": {
       "description": "Set when a later rollback replaced this deployment (its status is then `failed`).",
@@ -27403,6 +27413,7 @@
      "status",
      "source",
      "service",
+     "restarts",
      "impact_url"
     ],
     "type": "object"
@@ -36210,6 +36221,7 @@
    },
    "GenerateRequest": {
     "additionalProperties": false,
+    "description": "For example `{\"kind\": \"service\", \"target\": \"checkout\", \"save\": true}`; no other field is\naccepted (the service name goes in `target`, not in a `service` field).",
     "properties": {
      "kind": {
       "description": "`service`, `team` or `technology`.",
@@ -46532,7 +46544,7 @@
     "type": "object"
    },
    "LogFilter": {
-    "description": "Log filter of a `log_count` rule; its time range is the rule window.",
+    "description": "Log filter of a `log_count` rule; its time range is the rule window. Every key set must\nmatch (AND). A key this filter does not have is refused with 422 on create and update.",
     "properties": {
      "attrs": {
       "items": {
@@ -46554,8 +46566,16 @@
       "type": "array"
      },
      "text": {
+      "description": "Whitespace-separated terms that must all occur in the body, case-insensitive: a term of\nonly letters and digits matches a whole word, any other term is a plain substring. Not a\npattern: `A|B` looks for the literal text `A|B`; use `text_any` for \"A or B\".",
       "nullable": true,
       "type": "string"
+     },
+     "text_any": {
+      "description": "Phrases of which at least one must occur in the body (OR), matched like one `text` term\nbut whole, spaces included. At most 20, each 1 to 256 characters.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -52461,6 +52481,11 @@
    "NewDeploymentRequest": {
     "additionalProperties": false,
     "properties": {
+     "boot_id": {
+      "description": "Set by a process that reports its own start (the SDKs do, at every boot): an id unique\nto this start. The start joins the deployment its service, release and environment got\nin the last 24 h (any `source`) or under this `external_id`, and counts as one of its\n`restarts`; the answer is then 200 with that deployment. The same `boot_id` sent again\ncounts once. `started_at` is the time the process started.",
+      "nullable": true,
+      "type": "string"
+     },
      "env_id": {
       "description": "Environment id, or its name (e.g. `production`).",
       "nullable": true,
@@ -52472,6 +52497,11 @@
       "type": "string"
      },
      "finished_at": {
+      "nullable": true,
+      "type": "string"
+     },
+     "instance": {
+      "description": "With `boot_id`: the host or pod the process runs on, the same across its restarts. The\n`crash_loop` alert rule counts starts per instance, so replicas that each start once\nare not a crash loop.",
       "nullable": true,
       "type": "string"
      },
@@ -71853,7 +71883,7 @@
         "type": "string"
        },
        "warnings": {
-        "description": "Non-blocking problems found on create or update, e.g. a critical rule whose alerts reach\nno deliverable receiver (W31). Omitted when empty.",
+        "description": "Non-blocking problems found on create or update, e.g. a critical rule whose alerts reach\nno deliverable receiver (W31), or a log filter `text` with a `|` (matched literally; use\n`text_any`). Omitted when empty.",
         "items": {
          "type": "string"
         },
@@ -71962,6 +71992,7 @@
      "agent_policy_violation",
      "cost_anomaly",
      "cost",
+     "crash_loop",
      "ci_pipeline",
      "null_rate",
      "anomaly_ml",
@@ -73226,6 +73257,26 @@
       },
       "required": [
        "vulnerability_new"
+      ],
+      "type": "object"
+     },
+     {
+      "description": "Process starts reported with deploy markers in the window (`deployment_boots`): one group\nper service, release and environment, valued with the most starts of one instance.",
+      "properties": {
+       "crash_loop": {
+        "description": "Process starts reported with deploy markers in the window (`deployment_boots`): one group\nper service, release and environment, valued with the most starts of one instance.",
+        "properties": {
+         "service": {
+          "description": "Limit to one service; omit for every service of the project.",
+          "nullable": true,
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      },
+      "required": [
+       "crash_loop"
       ],
       "type": "object"
      }

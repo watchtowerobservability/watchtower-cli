@@ -98,6 +98,12 @@ func Truncate(s string, n int) string {
 // module's attribute can never name the resource. Keys must not be `wt.*` (ingest deletes them).
 const ResourcePrefix = "resource."
 
+// RouteKey is a resource key that never leaves the agent: the Docker modules set it (as
+// ResourcePrefix+RouteKey) to the container's compose project, and the exporter takes it off and
+// sends the record with the token `routes` maps that compose project to. Only a Hoist-wrapped
+// module reaches the resource, so scraped or logged input cannot choose a project.
+const RouteKey = "wt.route"
+
 // ResourceSink is a Sink that also accepts resource attributes as a separate argument.
 type ResourceSink interface {
 	GaugeRes(name, unit string, value float64, res, attrs map[string]string, at time.Time)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 (2026-12-14)
+
+- `wtctl apply`, `diff` and `plan` take `--kinds Monitor,Slo`: only those kinds are read from `-f`, and an unknown kind is an error. A deploy step can apply the monitors of a full `wtctl export` directory with a key that holds only `monitors:write`, without touching the keys, SSO or routing in the same directory. `export --kinds` is unchanged.
+
 ## 0.6.1 (2026-11-27)
 
 - npm launcher: SIGINT, SIGTERM and SIGHUP sent to `wtctl` (or `npx wtctl`) now reach the binary, so stopping the wrapper stops the process it started. The install scripts are now shared with `@watchtowerobservability/dev`; the download mirror variable is still `WTCTL_DOWNLOAD_BASE`.

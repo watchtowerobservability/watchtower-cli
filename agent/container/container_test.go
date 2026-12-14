@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/agent/sink"
 )
@@ -28,7 +27,7 @@ func TestDockerStatsFromFakeSocket(t *testing.T) {
 	cpu := 1_000_000_000
 	mux := http.NewServeMux()
 	mux.HandleFunc("/containers/json", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"Id":"abcdef0123456789","Names":["/web"],"Image":"nginx:1"}]`))
+		_, _ = w.Write([]byte(`[{"Id":"abcdef0123456789","Names":["/web"],"Image":"nginx:1","Labels":{"com.docker.compose.project":"shop"}}]`))
 	})
 	mux.HandleFunc("/containers/abcdef0123456789/stats", func(w http.ResponseWriter, _ *http.Request) {
 		cpu += 500_000_000
@@ -49,7 +48,7 @@ func TestDockerStatsFromFakeSocket(t *testing.T) {
 	if _, err := p.Collect(context.Background(), d, &r); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// the second sample is stamped later than the first by itself (a request apart): no wait needed
 	if _, err := p.Collect(context.Background(), d, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +56,9 @@ func TestDockerStatsFromFakeSocket(t *testing.T) {
 	for _, s := range r.Samples {
 		if s.Attrs["container.id"] != "abcdef0123456789" || s.Attrs["container.name"] != "web" || s.Attrs["container.image.name"] != "nginx:1" {
 			t.Fatalf("attrs: %v", s.Attrs)
+		}
+		if s.Attrs[sink.ResourcePrefix+sink.RouteKey] != "shop" {
+			t.Fatalf("the compose project must mark the record for the exporter's routes: %v", s.Attrs)
 		}
 		switch s.Name {
 		case "container.memory.usage":

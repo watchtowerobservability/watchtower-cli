@@ -104,7 +104,7 @@ func Run(ctx context.Context, raw json.RawMessage, out sink.Sink) error {
 		}
 		if !warnedProjects && ProjectsIn(list) > 1 {
 			warnedProjects = true
-			slog.Warn("container: the engine socket shows containers of several compose projects and no scope or labels are set, so all of them are reported; set container.scope: self (and logs.docker.scope: self) to report only this agent's own compose project")
+			slog.Warn("container: the engine socket shows containers of several compose projects and no scope or labels are set, so all of them are reported to this agent's own project, except the compose projects named under routes; add routes for the others, or set container.scope: self (and logs.docker.scope: self) to report only this agent's own compose project")
 		}
 		if m := MatchedSummary(list); m != lastMatched {
 			lastMatched = m

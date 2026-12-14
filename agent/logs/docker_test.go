@@ -46,6 +46,13 @@ func TestDockerRecordsCarryTheContainersService(t *testing.T) {
 	if rest["container.name"] != "web-zrp9" {
 		t.Fatalf("attrs %v", rest)
 	}
+	if _, ok := res[sink.RouteKey]; ok {
+		t.Fatalf("no compose project, no route marker: %v", res)
+	}
+	c.Labels["com.docker.compose.project"] = "shop"
+	if res, _ = sink.SplitRes(dockerAttrs(c, nil)); res[sink.RouteKey] != "shop" {
+		t.Fatalf("route marker: %v", res)
+	}
 	res, _ = sink.SplitRes(dockerAttrs(c, []string{"OTEL_SERVICE_NAME=from-env"}))
 	if res["service.name"] != "from-env" {
 		t.Fatalf("env must win: %v", res)

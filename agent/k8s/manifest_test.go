@@ -38,7 +38,6 @@ func TestManifestIsTrimmedYAMLWithoutStatus(t *testing.T) {
 
 func TestSpecChangeCarriesBothManifests(t *testing.T) {
 	_, rec, cs := start(t, fixtureObjects()...)
-	time.Sleep(200 * time.Millisecond)
 	dep, err := cs.AppsV1().Deployments("shop").Get(context.Background(), "web", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -87,15 +86,33 @@ func TestPodSpecIsRecordedOnce(t *testing.T) {
 	if _, err := cs.CoreV1().Pods("shop").Update(context.Background(), pod, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
-	n := 0
-	for _, x := range rec.Snapshot() {
-		if x.Attrs["k8s.object.kind"] == "pod" {
-			n++
-		}
+	// A second pod is the barrier: the pod informer delivers in order, so once its record exists
+	// the label-only update above has been handled.
+	marker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "marker", Namespace: "shop", UID: "pod-2"},
+		Spec: corev1.PodSpec{NodeName: "node1", Containers: []corev1.Container{{Name: "app"}}}}
+	if _, err := cs.CoreV1().Pods("shop").Create(context.Background(), marker, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Fatalf("pod spec recorded %d times, want once", n)
+	var first, all int
+	eventually(t, "the marker pod's record", func() bool {
+		first, all = 0, 0
+		seen := false
+		for _, x := range rec.Snapshot() {
+			if x.Attrs["k8s.object.kind"] != "pod" {
+				continue
+			}
+			all++
+			switch x.Attrs["resource.k8s.pod.uid"] {
+			case "pod-1":
+				first++
+			case "pod-2":
+				seen = true
+			}
+		}
+		return seen
+	})
+	if first != 1 || all != 2 {
+		t.Fatalf("pod spec recorded %d times (%d pod records with the marker), want once", first, all)
 	}
 }
 

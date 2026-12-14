@@ -7,15 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
 
-const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [-f watchtower.yaml] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
-	"       wtctl apply -f <dir|file> --project <id> (or --org <id> for org-only manifests) [--dry-run] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
-	"       wtctl diff -f <dir|file> --project <id> [--prune]\n" +
+const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [-f watchtower.yaml] [--kinds Monitor,AlertRule] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
+	"       wtctl apply -f <dir|file> --project <id> (or --org <id> for org-only manifests) [--kinds Monitor,AlertRule] [--dry-run] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
+	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--prune]\n" +
 	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir>]"
 
 // secretOut receives secrets the API shows once; a variable so tests can capture it.
@@ -37,6 +38,7 @@ func (o *asCodeOpts) flags(name string) *flag.FlagSet {
 		dflt = "watchtower.yaml"
 	}
 	fs.StringVar(&o.file, "f", dflt, "manifest file or directory, or a watchtower.yaml bundle (default ./watchtower.yaml)")
+	fs.StringVar(&o.kinds, "kinds", "", "comma-separated kinds: apply, plan and diff read only these from -f (a key with only monitors:write can apply the monitors of a full export); export writes only these")
 	fs.BoolVar(&o.prune, "prune", false, "also delete live resources of the manifests' kinds that no manifest names")
 	fs.BoolVar(&o.pruneUnmanaged, "prune-unmanaged", false, "with --prune, also delete resources not marked managed-by wtctl (made in the console)")
 	return fs
@@ -87,6 +89,22 @@ func orgOnly(file string) bool {
 	return true
 }
 
+// onlyKinds keeps the manifests of the comma-separated kinds; an unknown kind is an error, not an empty plan.
+func onlyKinds(docs []ascode.Doc, kinds string) ([]ascode.Doc, error) {
+	if kinds == "" {
+		return docs, nil
+	}
+	want := map[string]bool{}
+	for _, k := range strings.Split(kinds, ",") {
+		kind := ascode.ByKind(strings.TrimSpace(k))
+		if kind == nil {
+			return nil, fmt.Errorf("--kinds: unknown kind %q", strings.TrimSpace(k))
+		}
+		want[kind.Name] = true
+	}
+	return slices.DeleteFunc(docs, func(d ascode.Doc) bool { return !want[d.Kind] }), nil
+}
+
 // plan loads the manifests and plans them against the live project.
 func (o *asCodeOpts) plan(ctx context.Context, c *ascode.Client) ([]ascode.Change, error) {
 	if o.file == "" {
@@ -95,6 +113,16 @@ func (o *asCodeOpts) plan(ctx context.Context, c *ascode.Client) ([]ascode.Chang
 	docs, err := loadDocs(o.file)
 	if err != nil {
 		return nil, err
+	}
+	if docs, err = onlyKinds(docs, o.kinds); err != nil {
+		return nil, err
+	}
+	warns, err := checkLogFilters(docs)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range warns {
+		fmt.Fprintln(os.Stderr, "warning: "+w)
 	}
 	c.PruneUnmanaged = o.pruneUnmanaged
 	ch, err := c.Plan(ctx, docs, o.prune)

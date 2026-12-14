@@ -8,10 +8,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
+// Runs on synctest's fake clock: the poll interval and the waits are fake time, and the negative
+// checks come after synctest.Wait, when the loop has finished every poll that was due.
 func TestWatchLoopReappliesOnChange(t *testing.T) {
+	synctest.Test(t, testWatchLoopReappliesOnChange)
+}
+
+func testWatchLoopReappliesOnChange(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "m.yaml")
 	if err := os.WriteFile(file, []byte("kind: Monitor\n"), 0o600); err != nil {
@@ -39,14 +46,16 @@ func TestWatchLoopReappliesOnChange(t *testing.T) {
 			t.Fatalf("apply ran %d times, want %d", runs.Load(), n)
 		}
 	}
-	waitFor(1) // the initial apply
-	time.Sleep(100 * time.Millisecond)
+	waitFor(1)                         // the initial apply
+	time.Sleep(100 * time.Millisecond) // five polls
+	synctest.Wait()
 	if runs.Load() != 1 {
 		t.Fatalf("an unchanged tree re-applied: %d", runs.Load())
 	}
 	// a non-manifest file is ignored
 	_ = os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600)
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // five polls
+	synctest.Wait()
 	if runs.Load() != 1 {
 		t.Fatalf("a non-manifest change re-applied: %d", runs.Load())
 	}

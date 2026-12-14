@@ -35,31 +35,32 @@ type spanFilter struct {
 	limit                               int
 }
 
-// pipeQuery builds `spans | where ... | sort -start_ns | limit n`.
+// pipeQuery builds `spans | where ... | sort -start_ns | limit n`. The where stage is KQL
+// (crates/wt-search/src/kql.rs): `field: value` and `field >= n`; there is no `==`.
 func (f spanFilter) pipeQuery() (string, error) {
 	var conds []string
 	if f.name != "" {
-		conds = append(conds, "name == "+kqlString(f.name))
+		conds = append(conds, "name: "+kqlString(f.name))
 	}
 	if f.kind != "" {
 		k, ok := spanKinds[strings.ToLower(f.kind)]
 		if !ok {
 			return "", errors.New("--kind must be one of internal, server, client, producer, consumer")
 		}
-		conds = append(conds, "kind == "+strconv.Itoa(k))
+		conds = append(conds, "kind: "+strconv.Itoa(k))
 	}
 	if f.status != "" {
 		s, ok := spanStatuses[strings.ToLower(f.status)]
 		if !ok {
 			return "", errors.New("--status must be ok, error or unset")
 		}
-		conds = append(conds, "status_code == "+strconv.Itoa(s))
+		conds = append(conds, "status_code: "+strconv.Itoa(s))
 	}
 	if f.services != "" {
 		var or []string
 		for _, s := range strings.Split(f.services, ",") {
 			if s = strings.TrimSpace(s); s != "" {
-				or = append(or, "service == "+kqlString(s))
+				or = append(or, "service: "+kqlString(s))
 			}
 		}
 		if len(or) > 0 {
@@ -100,10 +101,10 @@ func spansSearch(ctx context.Context, args []string, out io.Writer) error {
 	var f spanFilter
 	fs := flag.NewFlagSet("spans search", flag.ContinueOnError)
 	o.flags(fs, 50)
-	fs.StringVar(&f.name, "name", "", "span name")
+	fs.StringVar(&f.name, "name", "", "span name (contains, any case)")
 	fs.StringVar(&f.kind, "kind", "", "span kind")
 	fs.StringVar(&f.status, "status", "", "span status")
-	fs.StringVar(&f.where, "where", "", "extra KQL condition, e.g. attrs.http.route == \"/cart\"")
+	fs.StringVar(&f.where, "where", "", "extra KQL condition, e.g. attrs.http.route: \"/cart\"")
 	fs.DurationVar(&f.minDuration, "min-duration", 0, "only spans at least this long")
 	if _, err := parseInterleaved(fs, args); err != nil {
 		return err

@@ -370,6 +370,7 @@ const (
 	RuleKindComposite            RuleKind = "composite"
 	RuleKindCost                 RuleKind = "cost"
 	RuleKindCostAnomaly          RuleKind = "cost_anomaly"
+	RuleKindCrashLoop            RuleKind = "crash_loop"
 	RuleKindDataJobDuration      RuleKind = "data_job_duration"
 	RuleKindDataJobFailed        RuleKind = "data_job_failed"
 	RuleKindErrorRate            RuleKind = "error_rate"
@@ -1225,14 +1226,23 @@ type LlmQuery struct {
 	Ttft *bool `json:"ttft,omitempty"`
 }
 
-// LogFilter Log filter of a `log_count` rule; its time range is the rule window.
+// LogFilter Log filter of a `log_count` rule; its time range is the rule window. Every key set must
+// match (AND). A key this filter does not have is refused with 422 on create and update.
 type LogFilter struct {
 	Attrs    *[]AttrFilter `json:"attrs,omitempty"`
 	Services *[]string     `json:"services,omitempty"`
 
 	// Severities Matched against `severity_text`, case-insensitive.
 	Severities *[]string `json:"severities,omitempty"`
-	Text       *string   `json:"text"`
+
+	// Text Whitespace-separated terms that must all occur in the body, case-insensitive: a term of
+	// only letters and digits matches a whole word, any other term is a plain substring. Not a
+	// pattern: `A|B` looks for the literal text `A|B`; use `text_any` for "A or B".
+	Text *string `json:"text"`
+
+	// TextAny Phrases of which at least one must occur in the body (OR), matched like one `text` term
+	// but whole, spaces included. At most 20, each 1 to 256 characters.
+	TextAny *[]string `json:"text_any,omitempty"`
 }
 
 // LogMeasure A number from the logs matching `filter`: an aggregate of the numeric attribute `attr`, or the
@@ -1244,10 +1254,12 @@ type LogMeasure struct {
 	// Attr The attribute to aggregate (required, except for `ratio`).
 	Attr *string `json:"attr"`
 
-	// Den Log filter of a `log_count` rule; its time range is the rule window.
+	// Den Log filter of a `log_count` rule; its time range is the rule window. Every key set must
+	// match (AND). A key this filter does not have is refused with 422 on create and update.
 	Den *LogFilter `json:"den,omitempty"`
 
-	// Filter Log filter of a `log_count` rule; its time range is the rule window.
+	// Filter Log filter of a `log_count` rule; its time range is the rule window. Every key set must
+	// match (AND). A key this filter does not have is refused with 422 on create and update.
 	Filter LogFilter `json:"filter"`
 }
 
@@ -2273,7 +2285,8 @@ type RuleDto struct {
 	UpdatedAt   string `json:"updated_at"`
 
 	// Warnings Non-blocking problems found on create or update, e.g. a critical rule whose alerts reach
-	// no deliverable receiver (W31). Omitted when empty.
+	// no deliverable receiver (W31), or a log filter `text` with a `|` (matched literally; use
+	// `text_any`). Omitted when empty.
 	Warnings *[]string `json:"warnings,omitempty"`
 
 	// WindowS Seconds of data each evaluation covers (default 300).
@@ -2358,7 +2371,8 @@ type RuleQuery0 struct {
 type RuleQuery1 struct {
 	// LogCount Matching log rows in the window, grouped by `group_by`.
 	LogCount struct {
-		// Filter Log filter of a `log_count` rule; its time range is the rule window.
+		// Filter Log filter of a `log_count` rule; its time range is the rule window. Every key set must
+		// match (AND). A key this filter does not have is refused with 422 on create and update.
 		Filter LogFilter `json:"filter"`
 	} `json:"log_count"`
 }
@@ -2371,7 +2385,8 @@ type RuleQuery2 struct {
 	LogPatternNew struct {
 		BaselineHours *int32 `json:"baseline_hours,omitempty"`
 
-		// Filter Log filter of a `log_count` rule; its time range is the rule window.
+		// Filter Log filter of a `log_count` rule; its time range is the rule window. Every key set must
+		// match (AND). A key this filter does not have is refused with 422 on create and update.
 		Filter   LogFilter `json:"filter"`
 		MinCount *int32    `json:"min_count,omitempty"`
 
@@ -2803,6 +2818,17 @@ type RuleQuery52 struct {
 	// the window, one group per service. `code` (SAST) findings arrive per upload, so by default only
 	// `library` (SCA) and `runtime` (IAST) findings count; set `types` to override.
 	VulnerabilityNew VulnNewQuery `json:"vulnerability_new"`
+}
+
+// RuleQuery53 Process starts reported with deploy markers in the window (`deployment_boots`): one group
+// per service, release and environment, valued with the most starts of one instance.
+type RuleQuery53 struct {
+	// CrashLoop Process starts reported with deploy markers in the window (`deployment_boots`): one group
+	// per service, release and environment, valued with the most starts of one instance.
+	CrashLoop struct {
+		// Service Limit to one service; omit for every service of the project.
+		Service *string `json:"service"`
+	} `json:"crash_loop"`
 }
 
 // RuleSpec Everything about a rule that a user sets (the stored and wire document).
@@ -5858,6 +5884,32 @@ func (t *RuleQuery) FromRuleQuery52(v RuleQuery52) error {
 
 // MergeRuleQuery52 performs a merge with any union data inside the RuleQuery, using the provided RuleQuery52
 func (t *RuleQuery) MergeRuleQuery52(v RuleQuery52) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsRuleQuery53 returns the union data inside the RuleQuery as a RuleQuery53
+func (t RuleQuery) AsRuleQuery53() (RuleQuery53, error) {
+	var body RuleQuery53
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromRuleQuery53 overwrites any union data inside the RuleQuery as the provided RuleQuery53
+func (t *RuleQuery) FromRuleQuery53(v RuleQuery53) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeRuleQuery53 performs a merge with any union data inside the RuleQuery, using the provided RuleQuery53
+func (t *RuleQuery) MergeRuleQuery53(v RuleQuery53) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

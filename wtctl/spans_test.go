@@ -16,12 +16,12 @@ import (
 )
 
 func TestSpanFilterBuildsPipeQuery(t *testing.T) {
-	f := spanFilter{name: `GET "/cart"`, kind: "server", status: "error", services: "api, web", minDuration: 500 * time.Millisecond, where: `attrs.region == "eu"`, limit: 20}
+	f := spanFilter{name: `GET "/cart"`, kind: "server", status: "error", services: "api, web", minDuration: 500 * time.Millisecond, where: `attrs.region: "eu"`, limit: 20}
 	q, err := f.pipeQuery()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `spans | where name == "GET \"/cart\"" and kind == 2 and status_code == 2 and (service == "api" or service == "web") and duration_ns >= 500000000 and (attrs.region == "eu") | sort -start_ns | limit 20`
+	want := `spans | where name: "GET \"/cart\"" and kind: 2 and status_code: 2 and (service: "api" or service: "web") and duration_ns >= 500000000 and (attrs.region: "eu") | sort -start_ns | limit 20`
 	if q != want {
 		t.Fatalf("got  %s\nwant %s", q, want)
 	}
@@ -31,6 +31,41 @@ func TestSpanFilterBuildsPipeQuery(t *testing.T) {
 	for _, bad := range []spanFilter{{kind: "weird", limit: 1}, {status: "bad", limit: 1}, {limit: 0}} {
 		if _, err := bad.pipeQuery(); err == nil {
 			t.Fatalf("accepted %+v", bad)
+		}
+	}
+}
+
+// Every flag value builds KQL the API parses (`field: value`); `==` is a 422 syntax error there.
+func TestSpanFilterKQLPerFlagValue(t *testing.T) {
+	cases := []struct {
+		f    spanFilter
+		cond string
+	}{
+		{spanFilter{kind: "internal"}, `kind: 1`},
+		{spanFilter{kind: "server"}, `kind: 2`},
+		{spanFilter{kind: "client"}, `kind: 3`},
+		{spanFilter{kind: "producer"}, `kind: 4`},
+		{spanFilter{kind: "consumer"}, `kind: 5`},
+		{spanFilter{kind: "CLIENT"}, `kind: 3`},
+		{spanFilter{status: "unset"}, `status_code: 0`},
+		{spanFilter{status: "ok"}, `status_code: 1`},
+		{spanFilter{status: "error"}, `status_code: 2`},
+		{spanFilter{name: "GET /cart items"}, `name: "GET /cart items"`},
+		{spanFilter{name: `say "hi" | c:\x`}, `name: "say \"hi\" | c:\\x"`},
+		{spanFilter{services: "api"}, `(service: "api")`},
+		{spanFilter{minDuration: time.Second}, `duration_ns >= 1000000000`},
+	}
+	for _, c := range cases {
+		c.f.limit = 50
+		q, err := c.f.pipeQuery()
+		if err != nil {
+			t.Fatalf("%+v: %v", c.f, err)
+		}
+		if want := "spans | where " + c.cond + " | sort -start_ns | limit 50"; q != want {
+			t.Errorf("got  %s\nwant %s", q, want)
+		}
+		if strings.Contains(q, "==") {
+			t.Errorf("%s: == is not KQL", q)
 		}
 	}
 }
@@ -54,7 +89,7 @@ func TestSpansSearchAndAnnotateCallTheAPI(t *testing.T) {
 	if err := spansMain(context.Background(), append([]string{"search", "--status", "error"}, flags...), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "GET /cart") || bodies[0]["language"] != "pipe" || !strings.Contains(bodies[0]["q"].(string), "status_code == 2") {
+	if !strings.Contains(out.String(), "GET /cart") || bodies[0]["language"] != "pipe" || !strings.Contains(bodies[0]["q"].(string), "status_code: 2") {
 		t.Fatalf("search %q %v", out.String(), bodies[0])
 	}
 	out.Reset()

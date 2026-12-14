@@ -341,6 +341,7 @@ func (d *Docker) Events(ctx context.Context, since time.Time, out sink.Sink) err
 			"container.image.name": e.Actor.Attrs["image"],
 		})
 		a["container.event"] = e.Action
+		route(a, e.Actor.Attrs)
 		out.Log(sev, "container "+e.Action, a, time.Unix(e.Time, 0))
 	}
 	return sc.Err()
@@ -428,6 +429,7 @@ func (p *Poller) emit(out sink.Sink, c Info, st Stats, id Identity) {
 	for k, v := range sink.Res(id.Resource()) {
 		attrs[k] = v
 	}
+	route(attrs, c.Labels)
 	p.mu.Lock()
 	before, ok := p.prev[c.ID]
 	p.prev[c.ID] = st
@@ -470,6 +472,17 @@ func (p *Poller) Prune(seen map[string]bool) {
 		}
 	}
 }
+
+// route marks attrs with the compose project in labels (the engine's own, never scraped), for the
+// exporter's `routes`.
+func route(attrs, labels map[string]string) {
+	if p := labels[ComposeProjectLabel]; p != "" {
+		attrs[sink.ResourcePrefix+sink.RouteKey] = p
+	}
+}
+
+// RouteAttr is route for the docker log follower.
+func RouteAttr(attrs, labels map[string]string) { route(attrs, labels) }
 
 // withRes keeps the container identity as ordinary attributes and also puts it on the resource
 // (sink.ResourcePrefix keys, which only a Hoist-wrapped sink turns into resource attributes), so

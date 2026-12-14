@@ -67,7 +67,13 @@ func Run(ctx context.Context, raw json.RawMessage, stateDir string, out sink.Sin
 		<-ctx.Done()
 		return nil
 	}
-	out, err := c.MatchRules.Wrap(out)
+	// Only the docker source may name the resource (service identity, route): the Engine API
+	// supplies its attributes. Every other source copies outside input into them.
+	dockerOut, err := c.MatchRules.Wrap(sink.Hoist(out))
+	if err != nil {
+		return err
+	}
+	out, err = c.MatchRules.Wrap(out)
 	if err != nil {
 		return err
 	}
@@ -97,7 +103,7 @@ func Run(ctx context.Context, raw json.RawMessage, stateDir string, out sink.Sin
 		start("syslog", func() error { return RunSyslog(ctx, *c.Syslog, out) })
 	}
 	if c.Docker != nil {
-		start("docker", func() error { return RunDocker(ctx, *c.Docker, stateDir, out) })
+		start("docker", func() error { return RunDocker(ctx, *c.Docker, stateDir, dockerOut) })
 	}
 	if c.Forward != nil {
 		start("forward", func() error { return RunForward(ctx, *c.Forward, out) })

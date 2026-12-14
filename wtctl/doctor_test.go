@@ -19,6 +19,7 @@ func TestKeyPrefixNeverShowsTheSecret(t *testing.T) {
 }
 
 func TestEnvSaysWhereValuesCameFrom(t *testing.T) {
+	ctxName, ctxFilled = "", map[string]bool{} // an earlier test's applyContext leaves them set
 	t.Setenv("WT_API", "https://x.example")
 	t.Setenv("WT_API_KEY", "wtk_abcd1234secret")
 	t.Setenv("WT_PROJECT", "")

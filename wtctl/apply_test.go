@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode/ascodetest"
 )
 
@@ -258,5 +260,19 @@ func TestApplyProjectKindNeedsNoProject(t *testing.T) {
 	}
 	if srv.Count("Project") != 1 {
 		t.Fatal("project not created once")
+	}
+}
+
+func TestOnlyKindsKeepsTheNamedKindsAndRefusesAnUnknownOne(t *testing.T) {
+	docs := []ascode.Doc{{Kind: "Monitor"}, {Kind: "ApiKey"}, {Kind: "AlertRule"}}
+	got, err := onlyKinds(slices.Clone(docs), "Monitor, AlertRule")
+	if err != nil || len(got) != 2 || got[0].Kind != "Monitor" || got[1].Kind != "AlertRule" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if all, _ := onlyKinds(slices.Clone(docs), ""); len(all) != 3 {
+		t.Fatalf("no --kinds must keep everything, got %v", all)
+	}
+	if _, err := onlyKinds(docs, "Monitr"); err == nil {
+		t.Fatal("an unknown kind must be an error, not an empty plan")
 	}
 }

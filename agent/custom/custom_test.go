@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -174,15 +176,34 @@ func TestNagiosTimeoutKillsChildren(t *testing.T) {
 		t.Skip("shell plugins need a POSIX shell")
 	}
 	dir := t.TempDir()
-	marker := filepath.Join(dir, "survived")
-	writePlugin(t, dir, "check_hang", "(sleep 3; touch "+marker+") &\nsleep 30\n")
+	marker, alive := filepath.Join(dir, "survived"), filepath.Join(dir, "alive")
+	if out, err := exec.Command("mkfifo", alive).CombinedOutput(); err != nil {
+		t.Skipf("mkfifo: %v %s", err, out)
+	}
+	// The plugin's background child (and its sleep) hold the fifo's write end: the reader below
+	// sees end-of-file when the last of them is dead, which is the event this test waits for.
+	writePlugin(t, dir, "check_hang", "(exec 3>"+alive+"; sleep 3; touch "+marker+") &\nsleep 30\n")
+	dead := make(chan struct{})
+	go func() {
+		defer close(dead)
+		f, err := os.Open(alive) // returns when the child has opened its end
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = io.Copy(io.Discard, f)
+	}()
 	r := (Nagios{PluginDir: dir}).RunCheck(context.Background(), CheckSpec{Plugin: "check_hang", Timeout: "1s"})
 	if r.Status != Unknown {
 		t.Fatalf("a timed-out plugin is UNKNOWN: %+v", r)
 	}
-	time.Sleep(3500 * time.Millisecond)
+	select {
+	case <-dead:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the plugin's child is still running")
+	}
 	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("the plugin's child outlived the timeout")
+		t.Fatal("the plugin's child outlived the timeout") // it ran its 3 s to the end
 	}
 }
 
