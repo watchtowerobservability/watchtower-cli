@@ -171,6 +171,8 @@ jobs:
         run: |
           gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
           node npm/scripts/pin-checksums.mjs "$RUNNER_TEMP/SHA256SUMS"
+      - name: Ship the CHANGELOG inside the package
+        run: cp CHANGELOG.md npm/CHANGELOG.md
       - run: node --test npm/test.js
       - name: Pack, install the tarball into a clean project (real postinstall download), run wtctl
         run: |

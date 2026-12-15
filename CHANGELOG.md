@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (2026-12-15)
+
+- The npm package ships this CHANGELOG.md. No change to the binary.
+
 ## 0.8.0 (2026-12-14)
 
 - `wtctl deploy mark` (alias of `wtctl deploy`) works from a laptop with no exported variables: the key comes from `--key`, `$WT_DEPLOY_KEY`, `$WT_API_KEY`, then the stored `wtctl login`; the project from `--project`, `$WT_PROJECT_ID`, `$WT_PROJECT`, then `.watchtower.json` (found by walking up from `--dir`), then the login's project.

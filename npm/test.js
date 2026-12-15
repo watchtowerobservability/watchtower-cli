@@ -100,6 +100,9 @@ test('package version, CHANGELOG top entry and release-built binary version agre
   assert.match(wf, /VERSION=\$\{GITHUB_REF_NAME#v\}[\s\S]*-X main\.Version=\$VERSION/, 'binary version comes from the tag');
   assert.match(wf, /npm version "\$\{GITHUB_REF_NAME#v\}"/, 'npm version comes from the same tag');
   assert.match(wf, /CHANGELOG\.md/, 'release checks the CHANGELOG against the tag');
+  // the CHANGELOG ships in the tarball: copied in at release (the pack runs --ignore-scripts) and by prepack
+  assert.ok(JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).files.includes('CHANGELOG.md'));
+  assert.match(wf, /cp CHANGELOG\.md npm\/CHANGELOG\.md/, 'release copies the CHANGELOG into the package');
   const install = fs.readFileSync(path.join(__dirname, 'install.js'), 'utf8');
   assert.match(install, /require\('\.\/package\.json'\)\.version/, 'launcher downloads package.json version');
   assert.doesNotMatch(install, /\bv?\d+\.\d+\.\d+\b/, 'no hard-coded version in install.js');
