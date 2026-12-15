@@ -27,12 +27,14 @@ func TestDockerStatsFromFakeSocket(t *testing.T) {
 	cpu := 1_000_000_000
 	mux := http.NewServeMux()
 	mux.HandleFunc("/containers/json", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"Id":"abcdef0123456789","Names":["/web"],"Image":"nginx:1","Labels":{"com.docker.compose.project":"shop"}}]`))
+		_, _ = w.Write([]byte(`[{"Id":"abcdef0123456789","Names":["/web"],"Image":"nginx:1","Labels":{"com.docker.compose.project":"shop","com.docker.compose.service":"api","coolify.applicationId":"7"}}]`))
 	})
 	mux.HandleFunc("/containers/abcdef0123456789/stats", func(w http.ResponseWriter, _ *http.Request) {
 		cpu += 500_000_000
-		_, _ = w.Write([]byte(`{"cpu_stats":{"cpu_usage":{"total_usage":` + strconv.Itoa(cpu) + `}},
-			"memory_stats":{"usage":1000,"stats":{"inactive_file":400}}}`))
+		_, _ = w.Write([]byte(`{"cpu_stats":{"cpu_usage":{"total_usage":` + strconv.Itoa(cpu) + `},
+			"throttling_data":{"periods":5,"throttled_periods":2,"throttled_time":3000000000}},
+			"memory_stats":{"usage":1000,"stats":{"inactive_file":400}},
+			"networks":{"eth0":{"rx_bytes":11,"tx_bytes":22}}}`))
 	})
 	srv := httptest.NewUnstartedServer(mux)
 	srv.Listener = l
@@ -52,8 +54,11 @@ func TestDockerStatsFromFakeSocket(t *testing.T) {
 	if _, err := p.Collect(context.Background(), d, &r); err != nil {
 		t.Fatal(err)
 	}
-	var mem, cores float64
+	var mem, cores, tx, thr float64
 	for _, s := range r.Samples {
+		if s.Attrs["container.compose.service"] != "api" || s.Attrs["coolify.application_id"] != "7" {
+			t.Fatalf("compose/coolify attrs: %v", s.Attrs)
+		}
 		if s.Attrs["container.id"] != "abcdef0123456789" || s.Attrs["container.name"] != "web" || s.Attrs["container.image.name"] != "nginx:1" {
 			t.Fatalf("attrs: %v", s.Attrs)
 		}
@@ -65,10 +70,19 @@ func TestDockerStatsFromFakeSocket(t *testing.T) {
 			mem = s.Value
 		case "container.cpu.usage":
 			cores = s.Value
+		case "container.cpu.throttled.time":
+			thr = s.Value
+		case "container.network.io":
+			if s.Attrs["network.io.direction"] == "transmit" && s.Attrs["network.interface.name"] == "eth0" {
+				tx = s.Value
+			}
 		}
 	}
 	if mem != 600 {
 		t.Fatalf("memory is usage minus inactive_file: %v", mem)
+	}
+	if tx != 22 || thr != 3 {
+		t.Fatalf("network tx %v, throttled seconds %v", tx, thr)
 	}
 	if cores <= 0 {
 		t.Fatalf("cpu cores from the delta: %v", cores)

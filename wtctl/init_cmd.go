@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -65,9 +66,19 @@ func initMain(ctx context.Context, args []string, out io.Writer) error {
 	createKeys := fs.Bool("create-keys", false, "create (or reuse) the wtctl-ci service account and mint a key for it; the token is printed once, never saved")
 	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "org admin key for --create-keys; default $WT_API_KEY")
-	project := fs.String("project", os.Getenv("WT_PROJECT"), "project id for --create-keys; default $WT_PROJECT")
+	project := fs.String("project", os.Getenv("WT_PROJECT"), "project id: written to .watchtower.json (for `wtctl deploy mark`) and used by --create-keys; default $WT_PROJECT")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *project != "" { // project id only, never a key: the file is meant to be committed
+		pf := filepath.Join(*dir, ".watchtower.json")
+		if _, err := os.Stat(pf); err != nil || *force {
+			b, _ := json.MarshalIndent(projectFile{Project: *project}, "", "  ")
+			if err := os.WriteFile(pf, append(b, '\n'), 0o644); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "wrote %s\n", pf)
+		}
 	}
 	stack := detectStack(*dir)
 	path := filepath.Join(*dir, "watchtower.yaml")

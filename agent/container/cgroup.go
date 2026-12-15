@@ -32,6 +32,43 @@ type CG struct {
 	Pids                       uint64
 	HasPids, HasIO             bool
 	OOMKills                   uint64 // memory.events oom_kill
+	Throttle                   Throttle
+	// PSI "some avg10" of cpu, memory, io and memory "full avg10", keyed cpu|memory|io|memory.full;
+	// a missing pressure file leaves its key out.
+	PSI map[string]float64
+}
+
+// ParsePSI returns avg10 of the "some" and "full" lines of a cgroup v2 *.pressure file.
+func ParsePSI(s string) (some, full float64, okSome, okFull bool) {
+	for _, l := range strings.Split(s, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 || !strings.HasPrefix(f[1], "avg10=") {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimPrefix(f[1], "avg10="), 64)
+		switch {
+		case err != nil:
+		case f[0] == "some":
+			some, okSome = v, true
+		case f[0] == "full":
+			full, okFull = v, true
+		}
+	}
+	return
+}
+
+func readPSI(dir string) map[string]float64 {
+	m := map[string]float64{}
+	for _, r := range []string{"cpu", "memory", "io"} {
+		some, full, okS, okF := ParsePSI(readFile(filepath.Join(dir, r+".pressure")))
+		if okS {
+			m[r] = some
+		}
+		if okF && r == "memory" {
+			m["memory.full"] = full
+		}
+	}
+	return m
 }
 
 // ParseCPUStat returns usage_usec of a cgroup v2 cpu.stat file, in nanoseconds.
@@ -125,7 +162,8 @@ func ScanCgroups(root string) []CG {
 		if m == nil {
 			return nil
 		}
-		cpu, ok := ParseCPUStat(readFile(filepath.Join(p, "cpu.stat")))
+		cs := readFile(filepath.Join(p, "cpu.stat"))
+		cpu, ok := ParseCPUStat(cs)
 		if !ok {
 			return fs.SkipDir
 		}
@@ -134,7 +172,8 @@ func ScanCgroups(root string) []CG {
 			mem -= ina
 		}
 		rel, _ := filepath.Rel(root, p)
-		cg := CG{ID: m[1], Path: "/" + filepath.ToSlash(rel), CPUUsageNS: cpu, MemBytes: mem}
+		cg := CG{ID: m[1], Path: "/" + filepath.ToSlash(rel), CPUUsageNS: cpu, MemBytes: mem, PSI: readPSI(p),
+			Throttle: Throttle{ParseMemoryStat(cs, "nr_periods"), ParseMemoryStat(cs, "nr_throttled"), ParseMemoryStat(cs, "throttled_usec") * 1000}}
 		ms := readFile(filepath.Join(p, "memory.stat"))
 		cg.MemAnon, cg.MemFile = ParseMemoryStat(ms, "anon"), ParseMemoryStat(ms, "file")
 		cg.OOMKills = ParseMemoryStat(readFile(filepath.Join(p, "memory.events")), "oom_kill")
@@ -197,6 +236,7 @@ func (p *Poller) CollectCgroups(root string, known map[string]bool, out sink.Sin
 		for k, v := range sink.Res(id.Resource()) {
 			attrs[k] = v
 		}
+		labelAttrs(attrs, labels)
 		p.lifeEach(out, c, name, name != c.ID[:12], attrs, now)
 		gaugeProm(out, "container.memory.anon", "By", float64(c.MemAnon), attrs, now)
 		gaugeProm(out, "container.memory.file", "By", float64(c.MemFile), attrs, now)
@@ -209,6 +249,12 @@ func (p *Poller) CollectCgroups(root string, known map[string]bool, out sink.Sin
 		if c.HasIO {
 			out.Sum("container.blockio.read", "By", float64(c.IORead), attrs, now)
 			out.Sum("container.blockio.write", "By", float64(c.IOWrite), attrs, now)
+		}
+		if c.Throttle.Periods > 0 {
+			emitThrottle(out, c.Throttle, attrs, now)
+		}
+		for k, v := range c.PSI {
+			out.Gauge("container.pressure."+k, "%", v, attrs, now)
 		}
 	}
 	p.lifeEnd(out, seen, now)

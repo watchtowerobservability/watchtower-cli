@@ -48,6 +48,7 @@ func Postgres(ctx context.Context, raw json.RawMessage, out sink.Sink) error {
 		go runSamples(ctx, c, out)
 	}
 	var deltas dbm.Deltas
+	st := &pgState{}
 	round := 0
 	return Loop(ctx, "postgres", c.Base, 30*time.Second, out, func(ctx context.Context, now time.Time) error {
 		round++
@@ -60,12 +61,19 @@ func Postgres(ctx context.Context, raw json.RawMessage, out sink.Sink) error {
 		if c.DBM {
 			_ = CollectStatementDeltas(ctx, c.DSN, &deltas, out, now)
 		}
-		return CollectPostgres(ctx, c.DSN, out, now)
+		if round%healthEvery == 1 {
+			_ = CollectHealth(ctx, c.DSN, st, out, now)
+		}
+		return collectPostgres(ctx, c.DSN, st, out, now)
 	})
 }
 
 // CollectPostgres runs one round against dsn.
 func CollectPostgres(ctx context.Context, dsn string, out sink.Sink, now time.Time) error {
+	return collectPostgres(ctx, dsn, &pgState{}, out, now)
+}
+
+func collectPostgres(ctx context.Context, dsn string, st *pgState, out sink.Sink, now time.Time) error {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return err
@@ -165,7 +173,7 @@ func CollectPostgres(ctx context.Context, dsn string, out sink.Sink, now time.Ti
 		return nil
 	})
 	// pg_stat_statements is optional; PG 13+ names the column total_exec_time.
-	_ = each(ctx, conn, `SELECT queryid::text, left(regexp_replace(query, '\s+', ' ', 'g'), 120), calls,
+	err = each(ctx, conn, `SELECT queryid::text, left(regexp_replace(query, '\s+', ' ', 'g'), 120), calls,
 		total_exec_time::float8, rows FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 50`,
 		func(r pgx.Rows) error {
 			var id, q string
@@ -180,15 +188,21 @@ func CollectPostgres(ctx context.Context, dsn string, out sink.Sink, now time.Ti
 			out.Sum("postgresql.statement.rows", "{rows}", float64(nrows), a, now)
 			return nil
 		})
+	if ctx.Err() == nil { // a round cut short says nothing about the extension
+		st.statements(out, err, now)
+	}
+	st.checkRole(ctx, conn)
+	collectSessions(ctx, conn, out, now)
 	// Blocked sessions and the sessions blocking them (lock/wait chains).
 	var sessions []dbm.Session
 	_ = each(ctx, conn, `SELECT pid, COALESCE(pg_blocking_pids(pid), '{}'), COALESCE(state,''),
 		COALESCE(wait_event_type || ':' || wait_event, ''), COALESCE(query,''),
-		COALESCE(EXTRACT(EPOCH FROM now() - COALESCE(query_start, xact_start)) * 1000, 0)::float8
+		COALESCE(EXTRACT(EPOCH FROM now() - COALESCE(query_start, xact_start)) * 1000, 0)::float8,
+		COALESCE(application_name,''), COALESCE(usename,'')
 		FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname IS NOT NULL`, func(r pgx.Rows) error {
 		var s dbm.Session
 		var by []int32
-		if err := r.Scan(&s.PID, &by, &s.State, &s.WaitEvent, &s.Query, &s.AgeMs); err != nil {
+		if err := r.Scan(&s.PID, &by, &s.State, &s.WaitEvent, &s.Query, &s.AgeMs, &s.App, &s.User); err != nil {
 			return err
 		}
 		for _, b := range by {

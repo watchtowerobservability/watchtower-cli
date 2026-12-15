@@ -57599,6 +57599,14 @@
      "limits": {
       "$ref": "#/components/schemas/KeyLimits",
       "nullable": true
+     },
+     "scopes": {
+      "description": "Replace the key's scopes (a non-empty subset of the accepted scopes), e.g. add\n`ingest:profiles` to a key made before profiling was on by default. Audited as\n`credential.scopes_updated` with the scopes before and after.",
+      "items": {
+       "$ref": "#/components/schemas/CredentialScope"
+      },
+      "nullable": true,
+      "type": "array"
      }
     },
     "type": "object"
@@ -68745,6 +68753,10 @@
       "format": "int64",
       "type": "integer"
      },
+     "source": {
+      "description": "`api` (a deploy marker) or `inferred` (built from `service.version` in telemetry).",
+      "type": "string"
+     },
      "version": {
       "type": "string"
      }
@@ -68754,7 +68766,8 @@
      "version",
      "created_at",
      "new_issues",
-     "regressions"
+     "regressions",
+     "source"
     ],
     "type": "object"
    },

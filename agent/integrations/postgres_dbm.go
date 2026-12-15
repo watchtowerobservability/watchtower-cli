@@ -3,8 +3,9 @@ package integrations
 // Postgres Database Monitoring run by the agent inside the customer network (W36), opt-in:
 //
 //   - `dbm: true` exports per-queryid series from pg_stat_statements deltas every round:
-//     postgresql.query.{calls,total_time,rows,blks_hit,blks_read} (agent-side running totals
-//     that survive pg_stat_statements_reset) and postgresql.query.mean_time (this round).
+//     postgresql.query.{calls,total_time,rows,blks_hit,blks_read,temp_blks_written,wal_bytes,
+//     blk_read_time} (agent-side running totals that survive pg_stat_statements_reset) and
+//     postgresql.query.mean_time (this round).
 //   - `collect_samples: true` samples pg_stat_activity every second with its wait event and
 //     ships `db.activity.sessions` plus `db.query.sample` log records every 10 s.
 //   - with both `collect_samples` and `explain`, sampled statements are planned through the
@@ -56,15 +57,27 @@ func CollectStatementDeltas(ctx context.Context, dsn string, d *dbm.Deltas, out 
 		return err
 	}
 	defer conn.Close(context.Background())
+	var ver int
+	if err := conn.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&ver); err != nil {
+		return err
+	}
 	var rows []dbm.Statement
+	// 8192 is the normalizer's own cap (dbm.NormalizeSQL): a shorter prefix hashes differently
+	// from the client span of a long statement.
 	err = each(ctx, conn, `SELECT d.datname, s.queryid::text, sum(s.calls)::int8, sum(s.total_exec_time)::float8,
-		sum(s.rows)::int8, sum(s.shared_blks_hit)::int8, sum(s.shared_blks_read)::int8, left(min(s.query), 1000)
+		sum(s.rows)::int8, sum(s.shared_blks_hit)::int8, sum(s.shared_blks_read)::int8,
+		sum(s.temp_blks_written)::int8, sum(s.wal_bytes)::int8, sum(s.`+blkReadTimeCol(ver)+`)::float8,
+		left(min(s.query), 8192)
 		FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
 		WHERE s.queryid IS NOT NULL GROUP BY 1, 2`, func(r pgx.Rows) error {
 		var s dbm.Statement
-		if err := r.Scan(&s.Database, &s.QueryID, &s.Calls, &s.TotalMs, &s.Rows, &s.BlksHit, &s.BlksRead, &s.Query); err != nil {
+		var q string
+		if err := r.Scan(&s.Database, &s.QueryID, &s.Calls, &s.TotalMs, &s.Rows, &s.BlksHit, &s.BlksRead,
+			&s.TempBlksWritten, &s.WALBytes, &s.BlkReadMs, &q); err != nil {
 			return err
 		}
+		// Hashed here so the rounds in between keep 500 bytes per statement, not 8 KiB.
+		s.Hash, s.Query = dbm.QueryHash(q, true), dbm.BindSafe(q)
 		s.Key = s.Database + "/" + s.QueryID
 		rows = append(rows, s)
 		return nil
@@ -75,16 +88,26 @@ func CollectStatementDeltas(ctx context.Context, dsn string, d *dbm.Deltas, out 
 	for _, s := range d.Observe(rows, dbm.MaxStatements) {
 		// db.query.hash is the canonical hash of the normalized text (sqlnorm.go, matches the
 		// span side); pg_stat_statements already masks literals to $N, so this joins to spans.
-		a := map[string]string{"database": s.Database, "queryid": s.QueryID, "query": dbm.BindSafe(s.Query),
-			"db.query.hash": dbm.QueryHash(s.Query, true)}
+		a := map[string]string{"database": s.Database, "queryid": s.QueryID, "query": s.Query, "db.query.hash": s.Hash}
 		out.Sum("postgresql.query.calls", "{calls}", float64(s.Calls), a, now)
 		out.Sum("postgresql.query.total_time", "ms", s.TotalMs, a, now)
 		out.Sum("postgresql.query.rows", "{rows}", float64(s.Rows), a, now)
 		out.Sum("postgresql.query.blks_hit", "{blocks}", float64(s.BlksHit), a, now)
 		out.Sum("postgresql.query.blks_read", "{blocks}", float64(s.BlksRead), a, now)
+		out.Sum("postgresql.query.temp_blks_written", "{blocks}", float64(s.TempBlksWritten), a, now)
+		out.Sum("postgresql.query.wal_bytes", "By", float64(s.WALBytes), a, now)
+		out.Sum("postgresql.query.blk_read_time", "ms", s.BlkReadMs, a, now)
 		out.Gauge("postgresql.query.mean_time", "ms", s.MeanMs, a, now)
 	}
 	return nil
+}
+
+// blkReadTimeCol is pg_stat_statements' block read time column: PostgreSQL 17 renamed it.
+func blkReadTimeCol(ver int) string {
+	if ver >= 170000 {
+		return "shared_blk_read_time"
+	}
+	return "blk_read_time"
 }
 
 // runSamples samples pg_stat_activity every second on one long-lived read-only connection
@@ -132,7 +155,7 @@ func sampleSession(ctx context.Context, dsn string, explain bool, fn string, exp
 		qid = "COALESCE(query_id::text, '')"
 	}
 	sql := `SELECT COALESCE(datname, ''), COALESCE(state, ''), COALESCE(wait_event_type, ''),
-		COALESCE(wait_event, ''), ` + qid + `, COALESCE(query, ''),
+		COALESCE(wait_event, ''), ` + qid + `, COALESCE(application_name, ''), COALESCE(usename, ''), COALESCE(query, ''),
 		COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - query_start) * 1000, 0)::float8
 		FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend'
 		AND state IS DISTINCT FROM 'idle'`
@@ -155,7 +178,7 @@ func sampleSession(ctx context.Context, dsn string, explain bool, fn string, exp
 		var rows []dbm.Activity
 		err := each(ctx, conn, sql, func(r pgx.Rows) error {
 			var a dbm.Activity
-			if err := r.Scan(&a.Database, &a.State, &a.WaitType, &a.Wait, &a.QueryID, &a.Query, &a.DurationMs); err != nil {
+			if err := r.Scan(&a.Database, &a.State, &a.WaitType, &a.Wait, &a.QueryID, &a.App, &a.User, &a.Query, &a.DurationMs); err != nil {
 				return err
 			}
 			rows = append(rows, a)

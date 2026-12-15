@@ -26,6 +26,8 @@ type Session struct {
 	WaitEvent string   `json:"wait_event,omitempty"`
 	Query     string   `json:"query,omitempty"`
 	AgeMs     float64  `json:"age_ms,omitempty"`
+	App       string   `json:"application_name,omitempty"`
+	User      string   `json:"user,omitempty"`
 	Locks     []string `json:"locks,omitempty"`
 }
 
@@ -181,6 +183,10 @@ func Report(out sink.Sink, engine string, sessions []Session, now time.Time) {
 		if err != nil {
 			continue
 		}
-		out.Log("WARN", string(body), map[string]string{"db.system": engine, "db.system.name": engine, "event.name": "db.blocking"}, now)
+		la := map[string]string{"db.system": engine, "db.system.name": engine, "event.name": "db.blocking"}
+		if c.Root.App != "" {
+			la["db.application_name"] = c.Root.App // of the root blocker; each session's own is in the body
+		}
+		out.Log("WARN", string(body), la, now)
 	}
 }

@@ -22,6 +22,28 @@ metrics:
   - {name: "postgresql.statement.total_time", unit: "ms", description: "Total execution time of the top 50 statements (pg_stat_statements)."}
   - {name: "db.sessions.blocked", unit: "{sessions}", description: "Sessions waiting on another session's lock."}
   - {name: "db.blocking.chain_depth", unit: "{sessions}", description: "Longest blocking chain (waiters behind one root blocker)."}
+  - {name: "postgresql.pg_stat_statements.enabled", unit: "1", description: "1 when pg_stat_statements answered this round, 0 when it is missing."}
+  - {name: "postgresql.connections", unit: "{connections}", description: "Client connections by application_name and state (top 50)."}
+  - {name: "postgresql.connections.max", unit: "{connections}", description: "max_connections."}
+  - {name: "postgresql.transactions.longest_age", unit: "s", description: "Age of the oldest open transaction."}
+  - {name: "postgresql.sessions.idle_in_transaction", unit: "{sessions}", description: "Sessions idle in a transaction."}
+  - {name: "postgresql.sessions.idle_in_transaction_longest_age", unit: "s", description: "Longest time a session has sat idle in a transaction."}
+  - {name: "postgresql.checkpoints.timed", unit: "{checkpoints}", description: "Scheduled checkpoints (cumulative)."}
+  - {name: "postgresql.checkpoints.requested", unit: "{checkpoints}", description: "Requested checkpoints (cumulative); many means max_wal_size is too small."}
+  - {name: "postgresql.wal.bytes", unit: "By", description: "WAL position in bytes (cumulative); its rate is the WAL write rate."}
+  - {name: "postgresql.vacuum.running", unit: "{vacuums}", description: "Vacuums in progress."}
+  - {name: "postgresql.locks", unit: "{locks}", description: "Locks by mode and granted."}
+  - {name: "postgresql.table.size", unit: "By", description: "Total size of the 50 largest tables."}
+  - {name: "postgresql.table.seq_scan", unit: "{scans}", description: "Sequential scans per table (cumulative)."}
+  - {name: "postgresql.table.idx_scan", unit: "{scans}", description: "Index scans per table (cumulative)."}
+  - {name: "postgresql.table.mod_since_analyze", unit: "{rows}", description: "Rows modified since the last analyze."}
+  - {name: "postgresql.table.analyze_age", unit: "s", description: "Seconds since the last analyze; absent if never analyzed."}
+  - {name: "postgresql.table.never_analyzed", unit: "1", description: "1 for a table over 1 GiB that was never analyzed."}
+  - {name: "postgresql.database.stats_reset_age", unit: "s", description: "Seconds since the database statistics were reset."}
+  - {name: "postgresql.index.unused_size", unit: "By", description: "Size of non-unique indexes never scanned (top 20)."}
+  - {name: "postgresql.query.temp_blks_written", unit: "{blocks}", description: "Temp blocks written per statement (dbm, cumulative)."}
+  - {name: "postgresql.query.wal_bytes", unit: "By", description: "WAL bytes per statement (dbm, cumulative)."}
+  - {name: "postgresql.query.blk_read_time", unit: "ms", description: "Block read time per statement (dbm, cumulative; needs track_io_timing)."}
 dashboards:
   - {"version": 1, "variables": [], "panels": [{"id": "p0", "title": "Backends", "type": "timeseries", "grid": {"x": 0, "y": 0, "w": 12, "h": 8}, "query": {"kind": "promql", "text": "max by (host_name, database) ({__name__=\"postgresql.backends\"})"}, "options": {"unit": "connections"}}, {"id": "p1", "title": "Commits per second", "type": "timeseries", "grid": {"x": 12, "y": 0, "w": 12, "h": 8}, "query": {"kind": "promql", "text": "max by (host_name, database) (rate({__name__=\"postgresql.commits\"}[5m]))"}, "options": {"unit": "ops"}}, {"id": "p2", "title": "XID age", "type": "timeseries", "grid": {"x": 0, "y": 8, "w": 12, "h": 8}, "query": {"kind": "promql", "text": "max by (host_name, database) ({__name__=\"postgresql.database.xid_age\"})"}, "options": {"unit": "short"}}, {"id": "p3", "title": "Replication lag", "type": "timeseries", "grid": {"x": 12, "y": 8, "w": 12, "h": 8}, "query": {"kind": "promql", "text": "max by (host_name, replica) ({__name__=\"postgresql.replication.lag\"})"}, "options": {"unit": "s"}}]}
 alerts:
@@ -49,6 +71,31 @@ alerts:
     rule: {"name": "Database blocked sessions", "kind": "metric", "query": {"promql": "max by (host_name) ({__name__=\"db.sessions.blocked\"})"}, "condition": {"threshold": {"op": "gt", "value": 5}}, "every_s": 60, "window_s": 300, "for_s": 300, "severity": "warning", "no_data": "ok", "labels": {}, "annotations": {"summary": "Database blocked sessions", "runbook_url": "https://docs.watchtower.example/runbooks/database-blocking"}}
     threshold_rationale: "More than five sessions waiting on locks for five minutes is a stuck transaction, not normal contention; the blocking-chain log record names the root blocker."
     runbook_url: "https://docs.watchtower.example/runbooks/database-blocking"
+    default_enabled: true
+  - name: "pg_stat_statements is not enabled"
+    rule: {"name": "pg_stat_statements is not enabled", "kind": "metric", "query": {"promql": "max by (host_name) ({__name__=\"postgresql.pg_stat_statements.enabled\"})"}, "condition": {"threshold": {"op": "lt", "value": 1}}, "every_s": 60, "window_s": 300, "for_s": 600, "severity": "warning", "no_data": "ok", "labels": {}, "annotations": {"summary": "pg_stat_statements is not enabled", "runbook_url": "https://docs.watchtower.example/runbooks/postgres-pg-stat-statements"}}
+    threshold_rationale: "Without the extension there are no per-statement metrics. Add it to shared_preload_libraries, restart, then CREATE EXTENSION pg_stat_statements."
+    runbook_url: "https://docs.watchtower.example/runbooks/postgres-pg-stat-statements"
+    default_enabled: true
+  - name: "Postgres large table never analyzed"
+    rule: {"name": "Postgres large table never analyzed", "kind": "metric", "query": {"promql": "max by (host_name, table) ({__name__=\"postgresql.table.never_analyzed\"})"}, "condition": {"threshold": {"op": "gt", "value": 0}}, "every_s": 60, "window_s": 300, "for_s": 900, "severity": "warning", "no_data": "ok", "labels": {}, "annotations": {"summary": "Postgres large table never analyzed", "runbook_url": "https://docs.watchtower.example/runbooks/postgres-analyze"}}
+    threshold_rationale: "A table over 1 GiB without statistics gets planned from defaults, which picks bad joins and scans; run ANALYZE."
+    runbook_url: "https://docs.watchtower.example/runbooks/postgres-analyze"
+    default_enabled: true
+  - name: "Postgres statistics reset"
+    rule: {"name": "Postgres statistics reset", "kind": "metric", "query": {"promql": "min by (host_name, database) ({__name__=\"postgresql.database.stats_reset_age\"})"}, "condition": {"threshold": {"op": "lt", "value": 600}}, "every_s": 60, "window_s": 300, "for_s": 0, "severity": "warning", "no_data": "ok", "labels": {}, "annotations": {"summary": "Postgres statistics reset", "runbook_url": "https://docs.watchtower.example/runbooks/postgres-stats-reset"}}
+    threshold_rationale: "Statistics were reset in the last ten minutes: every cumulative counter and the unused-index findings start over."
+    runbook_url: "https://docs.watchtower.example/runbooks/postgres-stats-reset"
+    default_enabled: true
+  - name: "Postgres idle in transaction"
+    rule: {"name": "Postgres idle in transaction", "kind": "metric", "query": {"promql": "max by (host_name) ({__name__=\"postgresql.sessions.idle_in_transaction_longest_age\"})"}, "condition": {"threshold": {"op": "gt", "value": 600}}, "every_s": 60, "window_s": 300, "for_s": 0, "severity": "warning", "no_data": "ok", "labels": {}, "annotations": {"summary": "Postgres idle in transaction", "runbook_url": "https://docs.watchtower.example/runbooks/postgres-idle-in-transaction"}}
+    threshold_rationale: "A session idle in a transaction for 10 minutes holds its locks and snapshot, blocking vacuum and other writers."
+    runbook_url: "https://docs.watchtower.example/runbooks/postgres-idle-in-transaction"
+    default_enabled: true
+  - name: "Postgres connections near max"
+    rule: {"name": "Postgres connections near max", "kind": "metric", "query": {"promql": "sum by (host_name) ({__name__=\"postgresql.connections\"}) / max by (host_name) ({__name__=\"postgresql.connections.max\"})"}, "condition": {"threshold": {"op": "gt", "value": 0.85}}, "every_s": 60, "window_s": 300, "for_s": 300, "severity": "warning", "no_data": "ok", "labels": {}, "annotations": {"summary": "Postgres connections near max", "runbook_url": "https://docs.watchtower.example/runbooks/postgres-connections"}}
+    threshold_rationale: "Above 85% of max_connections new clients start being refused; reserved superuser slots are all that remain."
+    runbook_url: "https://docs.watchtower.example/runbooks/postgres-connections"
     default_enabled: true
   - name: "postgres unreachable"
     rule: {"name": "postgres unreachable", "kind": "metric", "query": {"promql": "max by (host_name) ({__name__=\"wt.integration.up\", integration=\"postgres\"})"}, "condition": {"threshold": {"op": "lt", "value": 1}}, "every_s": 60, "window_s": 300, "for_s": 180, "severity": "high", "no_data": "ok", "labels": {}, "annotations": {"summary": "postgres unreachable", "runbook_url": ""}}

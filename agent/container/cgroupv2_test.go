@@ -24,7 +24,9 @@ func TestScanCgroupsBothLayoutsAndCollect(t *testing.T) {
 	root := t.TempDir()
 	a, b := "a"+repeat("1", 63), repeat("b", 64)
 	files := map[string]string{
-		"cpu.stat": "usage_usec 2000\nuser_usec 1\n", "memory.current": "1000\n", "memory.max": "4096\n",
+		"cpu.stat":        "usage_usec 2000\nuser_usec 1\nnr_periods 10\nnr_throttled 4\nthrottled_usec 1500000\n",
+		"cpu.pressure":    "some avg10=1.50 avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+		"memory.pressure": "some avg10=2.00 avg60=0 avg300=0 total=1\nfull avg10=0.75 avg60=0 avg300=0 total=1\n", "memory.current": "1000\n", "memory.max": "4096\n",
 		"memory.stat": "anon 600\nfile 300\ninactive_file 100\n", "pids.current": "7\n",
 		"io.stat": "8:0 rbytes=10 wbytes=20 rios=1 wios=2\n8:16 rbytes=5 wbytes=5\n",
 	}
@@ -39,7 +41,10 @@ func TestScanCgroupsBothLayoutsAndCollect(t *testing.T) {
 	if c.CPUUsageNS != 2_000_000 || c.MemBytes != 900 || c.MemLimit != 4096 || c.MemAnon != 600 || c.MemFile != 300 || !c.HasPids || c.Pids != 7 || c.IORead != 15 || c.IOWrite != 25 {
 		t.Fatalf("reading: %+v", c)
 	}
-	if d := by[b]; d.MemLimit != 0 || d.HasPids || d.HasIO {
+	if c.Throttle != (Throttle{10, 4, 1_500_000_000}) || len(c.PSI) != 3 || c.PSI["cpu"] != 1.5 || c.PSI["memory.full"] != 0.75 {
+		t.Fatalf("throttle/psi (io.pressure absent must be skipped): %+v", c)
+	}
+	if d := by[b]; d.MemLimit != 0 || d.HasPids || d.HasIO || len(d.PSI) != 0 {
 		t.Fatalf("bare layout: %+v", d)
 	}
 
@@ -54,7 +59,8 @@ func TestScanCgroupsBothLayoutsAndCollect(t *testing.T) {
 			seen[s.Name] = s.Attrs["container.name"]
 		}
 	}
-	for _, n := range []string{"container.memory.usage", "container.memory.limit", "container.memory.anon", "container.pids.count", "container.blockio.read"} {
+	for _, n := range []string{"container.memory.usage", "container.memory.limit", "container.memory.anon", "container.pids.count", "container.blockio.read",
+		"container.cpu.throttled.periods", "container.cpu.throttled.time", "container.pressure.memory.full"} {
 		if seen[n] != "web" {
 			t.Fatalf("%s: name %q (all: %v)", n, seen[n], seen)
 		}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 (2026-12-14)
+
+- `wtctl deploy mark` (alias of `wtctl deploy`) works from a laptop with no exported variables: the key comes from `--key`, `$WT_DEPLOY_KEY`, `$WT_API_KEY`, then the stored `wtctl login`; the project from `--project`, `$WT_PROJECT_ID`, `$WT_PROJECT`, then `.watchtower.json` (found by walking up from `--dir`), then the login's project.
+- When the key, project or API URL is missing, `deploy` exits non-zero and says what is missing and how to fix it (`wt login`, `wt init --project <id>`). `--optional` prints the same text as a warning and exits 0.
+- `wtctl deploy mark --sha <sha>` (alias of `--release`). `--services` is optional: by default every `app` and `job` service the project has seen in the environment. After the markers it prints the web link of the release (`/releases?project=<prj>&release=<sha>`, impact and deployment health; host = API URL or `$WT_WEB_URL`); the Releases page opens that release from the `release` query parameter.
+- `wtctl init --project <id>` writes `.watchtower.json` (`{"project": "<id>"}`, no secrets; commit it).
+
 ## 0.7.0 (2026-12-14)
 
 - `wtctl apply`, `diff` and `plan` take `--kinds Monitor,Slo`: only those kinds are read from `-f`, and an unknown kind is an error. A deploy step can apply the monitors of a full `wtctl export` directory with a key that holds only `monitors:write`, without touching the keys, SSO or routing in the same directory. `export --kinds` is unchanged.

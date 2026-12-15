@@ -19,11 +19,13 @@ type Activity struct {
 	WaitType   string // wait_event_type ("" when on CPU)
 	Wait       string // wait_event
 	QueryID    string
+	App        string // application_name, "" when the engine has none
+	User       string
 	Query      string // raw text: kept in memory for EXPLAIN only, never reported as is
 	DurationMs float64
 }
 
-type sampleKey struct{ db, state, waitType, wait, query string }
+type sampleKey struct{ db, state, waitType, wait, query, app, user string }
 
 type sampleGroup struct {
 	queryID string
@@ -47,7 +49,7 @@ func (s *Sampler) Add(rows []Activity) {
 	}
 	s.ticks++
 	for _, r := range rows {
-		k := sampleKey{r.Database, r.State, r.WaitType, r.Wait, BindSafe(r.Query)}
+		k := sampleKey{r.Database, r.State, r.WaitType, r.Wait, BindSafe(r.Query), r.App, r.User}
 		g := s.groups[k]
 		if g == nil {
 			if len(s.groups) >= 10*MaxSampleGroups {
@@ -99,12 +101,19 @@ func (s *Sampler) Flush(out sink.Sink, engine string, now time.Time) []Candidate
 		g := s.groups[k]
 		body, _ := json.Marshal(map[string]any{"query": k.query, "samples": g.samples, "ticks": s.ticks,
 			"max_duration_ms": g.maxMs, "wait_event_type": k.waitType, "wait_event": k.wait, "state": k.state})
-		out.Log("INFO", string(body), map[string]string{
+		a := map[string]string{
 			"event.name": "db.query.sample", "db.system.name": engine, "db.namespace": k.db,
 			"db.query.id": g.queryID, "db.query.text": k.query, "db.session.state": k.state,
 			"db.wait_event_type": orCPU(k.waitType), "db.wait_event": orCPU(k.wait),
 			"db.sample.count": strconv.Itoa(g.samples),
-		}, now)
+		}
+		if k.app != "" {
+			a["db.application_name"] = k.app
+		}
+		if k.user != "" {
+			a["db.user"] = k.user
+		}
+		out.Log("INFO", string(body), a, now)
 		if k.query != "" && !seen[k.query] {
 			seen[k.query] = true
 			cands = append(cands, Candidate{QueryID: g.queryID, Query: k.query, Raw: g.raw})

@@ -269,7 +269,19 @@ func (d *Docker) List(ctx context.Context) ([]Info, error) {
 type Stats struct {
 	CPUTotalNS uint64 // cumulative CPU time
 	MemUsage   uint64 // working set: usage minus reclaimable page cache
-	At         time.Time
+	// Throttle is cpu_stats.throttling_data (cumulative); Net the per-interface byte counters.
+	Throttle Throttle
+	Net      map[string]NetIO
+	At       time.Time
+}
+
+// Throttle is a container's CFS quota accounting: periods elapsed, periods throttled, time throttled.
+type Throttle struct{ Periods, Throttled, TimeNS uint64 }
+
+// NetIO is one interface's received and transmitted bytes.
+type NetIO struct {
+	Rx uint64 `json:"rx_bytes"`
+	Tx uint64 `json:"tx_bytes"`
 }
 
 // Stats takes one sample (no streaming, no server-side wait).
@@ -279,8 +291,14 @@ func (d *Docker) Stats(ctx context.Context, id string) (Stats, error) {
 			Usage struct {
 				Total uint64 `json:"total_usage"`
 			} `json:"cpu_usage"`
+			Throttling struct {
+				Periods   uint64 `json:"periods"`
+				Throttled uint64 `json:"throttled_periods"`
+				TimeNS    uint64 `json:"throttled_time"`
+			} `json:"throttling_data"`
 		} `json:"cpu_stats"`
-		Mem struct {
+		Networks map[string]NetIO `json:"networks"`
+		Mem      struct {
 			Usage uint64            `json:"usage"`
 			Stats map[string]uint64 `json:"stats"`
 		} `json:"memory_stats"`
@@ -296,7 +314,9 @@ func (d *Docker) Stats(ctx context.Context, id string) (Stats, error) {
 	if reclaim < mem {
 		mem -= reclaim
 	}
-	return Stats{CPUTotalNS: raw.CPU.Usage.Total, MemUsage: mem, At: time.Now()}, nil
+	th := raw.CPU.Throttling
+	return Stats{CPUTotalNS: raw.CPU.Usage.Total, MemUsage: mem, Throttle: Throttle{th.Periods, th.Throttled, th.TimeNS},
+		Net: raw.Networks, At: time.Now()}, nil
 }
 
 // Events streams container events as log records until ctx ends or the stream breaks.
@@ -342,6 +362,7 @@ func (d *Docker) Events(ctx context.Context, since time.Time, out sink.Sink) err
 		})
 		a["container.event"] = e.Action
 		route(a, e.Actor.Attrs)
+		labelAttrs(a, e.Actor.Attrs)
 		out.Log(sev, "container "+e.Action, a, time.Unix(e.Time, 0))
 	}
 	return sc.Err()
@@ -430,6 +451,7 @@ func (p *Poller) emit(out sink.Sink, c Info, st Stats, id Identity) {
 		attrs[k] = v
 	}
 	route(attrs, c.Labels)
+	labelAttrs(attrs, c.Labels)
 	p.mu.Lock()
 	before, ok := p.prev[c.ID]
 	p.prev[c.ID] = st
@@ -439,6 +461,36 @@ func (p *Poller) emit(out sink.Sink, c Info, st Stats, id Identity) {
 		gaugeProm(out, "container.cpu.usage", "{cpu}", cores, attrs, st.At)
 	}
 	gaugeProm(out, "container.memory.usage", "By", float64(st.MemUsage), attrs, st.At)
+	if st.Throttle.Periods > 0 { // no CPU quota: nothing is ever throttled
+		emitThrottle(out, st.Throttle, attrs, st.At)
+	}
+	// Same name, unit and attributes as the ECS receiver (recv/ecs.go).
+	for iface, n := range st.Net {
+		na := sink.With(attrs, "network.interface.name", iface)
+		out.Sum("container.network.io", "By", float64(n.Rx), sink.With(na, "network.io.direction", "receive"), st.At)
+		out.Sum("container.network.io", "By", float64(n.Tx), sink.With(na, "network.io.direction", "transmit"), st.At)
+	}
+}
+
+func emitThrottle(out sink.Sink, t Throttle, attrs map[string]string, at time.Time) {
+	out.Sum("container.cpu.periods", "{periods}", float64(t.Periods), attrs, at)
+	out.Sum("container.cpu.throttled.periods", "{periods}", float64(t.Throttled), attrs, at)
+	out.Sum("container.cpu.throttled.time", "s", float64(t.TimeNS)/1e9, attrs, at)
+}
+
+// labelAttrs copies the compose and Coolify labels a deployment sets into fixed attribute keys.
+func labelAttrs(attrs, labels map[string]string) {
+	for l, k := range labelKeys {
+		if v := labels[l]; v != "" {
+			attrs[k] = v
+		}
+	}
+}
+
+var labelKeys = map[string]string{
+	ComposeProjectLabel: "container.compose.project", ComposeServiceLabel: "container.compose.service",
+	"coolify.applicationId": "coolify.application_id", "coolify.projectName": "coolify.project",
+	"coolify.serviceName": "coolify.service", "coolify.name": "coolify.name", "coolify.environmentName": "coolify.environment",
 }
 
 // PromName converts an OTLP metric name to a PromQL-safe one: every character outside

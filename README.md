@@ -44,6 +44,18 @@ wtctl --help
 wtctl mcp serve --stdio --project <id>
 ```
 
+## Deploy markers
+
+```sh
+wtctl login --api https://watchtower.example.com   # once per machine
+wtctl init --project <id>                          # once per repo: writes .watchtower.json
+wtctl deploy mark --services web --env production  # from any deploy script, no env needed
+```
+
+Flags win over `$WT_DEPLOY_KEY`/`$WT_PROJECT_ID`, which win over the stored login and `.watchtower.json`. Missing credentials fail the command with what to run; add `--optional` to only warn.
+
+`wtctl deploy mark --sha <sha>` (alias of `--release`) with no `--services` marks every app and job service the project has seen in that environment. When done it prints `release: https://<console>/releases?project=<prj>&release=<sha>`, the release's health page (`$WT_WEB_URL` overrides the host).
+
 ## Configuration
 
 | Variable | Meaning |

@@ -15,11 +15,16 @@ type Statement struct {
 	QueryID  string
 	Database string
 	Query    string
+	Hash     string // db.query.hash, when the caller computed it from the full text
 	Calls    int64
 	TotalMs  float64
 	Rows     int64
 	BlksHit  int64
 	BlksRead int64
+	// Postgres only (zero elsewhere).
+	TempBlksWritten int64
+	WALBytes        int64
+	BlkReadMs       float64
 }
 
 // StatementDelta is one statement's activity since the previous round plus the agent's own
@@ -58,16 +63,20 @@ func (d *Deltas) Observe(rows []Statement, limit int) []StatementDelta {
 		}
 		dl.Calls, dl.TotalMs, dl.Rows = r.Calls-p.Calls, r.TotalMs-p.TotalMs, r.Rows-p.Rows
 		dl.BlksHit, dl.BlksRead = r.BlksHit-p.BlksHit, r.BlksRead-p.BlksRead
+		dl.TempBlksWritten, dl.WALBytes, dl.BlkReadMs = r.TempBlksWritten-p.TempBlksWritten, r.WALBytes-p.WALBytes, r.BlkReadMs-p.BlkReadMs
 		if dl.Calls <= 0 {
 			continue
 		}
 		a := d.acc[r.Key]
-		a.Key, a.QueryID, a.Database, a.Query = r.Key, r.QueryID, r.Database, r.Query
+		a.Key, a.QueryID, a.Database, a.Query, a.Hash = r.Key, r.QueryID, r.Database, r.Query, r.Hash
 		a.Calls += dl.Calls
 		a.TotalMs += dl.TotalMs
 		a.Rows += max(dl.Rows, 0)
 		a.BlksHit += max(dl.BlksHit, 0)
 		a.BlksRead += max(dl.BlksRead, 0)
+		a.TempBlksWritten += max(dl.TempBlksWritten, 0)
+		a.WALBytes += max(dl.WALBytes, 0)
+		a.BlkReadMs += max(dl.BlkReadMs, 0)
 		d.acc[r.Key] = a
 		out = append(out, StatementDelta{Statement: a, MeanMs: dl.TotalMs / float64(dl.Calls), Delta: dl})
 	}

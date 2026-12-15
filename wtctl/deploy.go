@@ -32,16 +32,22 @@ func ciSource() string {
 // deployMain is `wtctl deploy`: ensure the release for a commit (with its commit info) exists and
 // record one deployment per service. Both calls are idempotent, so a CI retry is safe.
 func deployMain(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "usage: wtctl deploy --services a,b,c [--env production] [--release <sha>] [--status succeeded|failed|started] [--dir .] [--api url --key key --project prj]"
+	const usage = "usage: wtctl deploy [mark] --services a,b,c [--env production] [--release|--sha <sha>] [--status succeeded|failed|started] [--dir .] [--optional] [--api url --key key --project prj]"
+	if len(args) > 0 && args[0] == "mark" {
+		args = args[1:]
+	}
 	var o releaseOpts
 	var services, envName, status string
+	var optional bool
 	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
-	fs.StringVar(&o.api, "api", apiEnv(), "API base URL; default $WT_API_URL")
-	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
-	fs.StringVar(&o.project, "project", os.Getenv("WT_PROJECT"), "project id; default $WT_PROJECT")
+	fs.StringVar(&o.api, "api", "", "API base URL; default $WT_API_URL, .watchtower.json, then the stored login")
+	fs.StringVar(&o.key, "key", "", "API key; default $WT_DEPLOY_KEY, $WT_API_KEY, then the stored login")
+	fs.StringVar(&o.project, "project", "", "project id; default $WT_PROJECT_ID, $WT_PROJECT, .watchtower.json, then the stored login")
+	fs.BoolVar(&optional, "optional", false, "when credentials are missing, warn and exit 0 instead of failing")
 	fs.StringVar(&o.version, "release", "", "release version; default the CI commit sha, else git HEAD")
+	fs.StringVar(&o.version, "sha", "", "alias of --release")
 	fs.StringVar(&o.dir, "dir", ".", "git repository")
-	fs.StringVar(&services, "services", "", "comma-separated services shipped")
+	fs.StringVar(&services, "services", "", "comma-separated services shipped; default the project's app and job services seen in the environment")
 	fs.StringVar(&envName, "env", "production", "environment name or id")
 	fs.StringVar(&status, "status", "succeeded", "started, succeeded or failed")
 	if err := fs.Parse(args); err != nil {
@@ -53,8 +59,12 @@ func deployMain(ctx context.Context, args []string, out io.Writer) error {
 			svcs = append(svcs, s)
 		}
 	}
-	if len(svcs) == 0 || o.api == "" || o.key == "" || o.project == "" {
-		return errors.New(usage + "\n--services, --api, --key and --project are required")
+	if err := resolveDeploy(&o, o.dir); err != nil {
+		if optional {
+			fmt.Fprintln(os.Stderr, "wtctl: WARNING: "+err.Error()+"\n(--optional: exiting 0)")
+			return nil
+		}
+		return err
 	}
 	if o.version == "" {
 		for _, e := range ciSHAEnv {
@@ -86,6 +96,14 @@ func deployMain(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if len(svcs) == 0 {
+		if svcs, err = projectServices(ctx, base, o.key, envID); err != nil {
+			return fmt.Errorf("listing the project's services: %w", err)
+		}
+		if len(svcs) == 0 {
+			return errors.New(usage + "\nno services seen in " + envName + " yet: pass --services")
+		}
+	}
 	for _, s := range svcs {
 		dep := map[string]any{"version": o.version, "env_id": envID, "service": s, "status": status,
 			"source": ciSource(), "external_id": o.version + "/" + s + "/" + envID}
@@ -94,7 +112,50 @@ func deployMain(ctx context.Context, args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "deployed %s@%.10s to %s (%s)\n", s, o.version, envName, status)
 	}
+	fmt.Fprintln(out, "release: "+releaseURL(o.api, o.project, o.version))
 	return nil
+}
+
+// releaseURL is the web app's Releases page with this release picked (impact and deployment health).
+// The console serves the web app on the API's origin; $WT_WEB_URL overrides it.
+func releaseURL(api, project, version string) string {
+	web := os.Getenv("WT_WEB_URL")
+	if web == "" {
+		web = api
+	}
+	return strings.TrimRight(web, "/") + "/releases?project=" + url.QueryEscape(project) + "&release=" + url.QueryEscape(version)
+}
+
+// projectServices lists the app and job services seen in the environment (infra and CI
+// services are not deployed by a release).
+func projectServices(ctx context.Context, base, key, envID string) ([]string, error) {
+	var names []string
+	cursor := ""
+	for {
+		var page struct {
+			Data []struct {
+				Service string `json:"service"`
+				Kind    string `json:"kind"`
+			} `json:"data"`
+			Next *string `json:"next_cursor"`
+		}
+		u := base + "/services?limit=200&env_id=" + url.QueryEscape(envID)
+		if cursor != "" {
+			u += "&cursor=" + url.QueryEscape(cursor)
+		}
+		if err := call(ctx, http.MethodGet, u, key, nil, &page); err != nil {
+			return nil, err
+		}
+		for _, s := range page.Data {
+			if s.Kind != "infra" && s.Kind != "ci" && s.Service != "" {
+				names = append(names, s.Service)
+			}
+		}
+		if page.Next == nil || *page.Next == "" {
+			return names, nil
+		}
+		cursor = *page.Next
+	}
 }
 
 func findEnvID(ctx context.Context, base, key, name string) (string, error) {
