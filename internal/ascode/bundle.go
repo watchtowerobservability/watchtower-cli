@@ -19,6 +19,18 @@ var bundleKeys = map[string]string{
 	"incident_types": "IncidentType", "security_rules": "SecurityRule", "agent_configs": "AgentConfig", "pipelines": "Pipeline", "shaping_rules": "ShapingRule",
 }
 
+// partAliases are the short section names `wtctl apply --part` also takes.
+var partAliases = map[string]string{"alerts": "AlertRule", "catalog": "ServiceCatalog"}
+
+// PartKind maps a watchtower.yaml/json section name (alert_rules, monitors, ...) or a short alias
+// (alerts, catalog) to its kind; "" when it is neither.
+func PartKind(part string) string {
+	if k := partAliases[part]; k != "" {
+		return k
+	}
+	return bundleKeys[part]
+}
+
 // expandBundle turns a watchtower.yaml document (no `kind`, only bundle sections) into manifests.
 // ok is false for an ordinary manifest document.
 func expandBundle(n *yaml.Node) (docs []Doc, ok bool, err error) {

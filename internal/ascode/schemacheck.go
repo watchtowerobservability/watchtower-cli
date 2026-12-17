@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -80,8 +81,22 @@ func (c *Client) dropReadOnly(ctx context.Context, k *Kind, d *Doc) {
 		return
 	}
 	m, t := route(k, OpCreate)
-	s := c.requestSchema(ctx, m, t)
-	for i := 0; i < 8 && s != nil; i++ { // follow a top-level $ref
+	s := c.bodySchema(ctx, m, t)
+	props, _ := s["properties"].(map[string]any)
+	if s == nil || s["additionalProperties"] != false || props == nil {
+		return
+	}
+	for f := range d.Spec {
+		if _, ok := props[f]; !ok {
+			delete(d.Spec, f)
+		}
+	}
+}
+
+// bodySchema is requestSchema with a top-level $ref followed.
+func (c *Client) bodySchema(ctx context.Context, method, tmpl string) map[string]any {
+	s := c.requestSchema(ctx, method, tmpl)
+	for i := 0; i < 8 && s != nil; i++ {
 		ref, _ := s["$ref"].(string)
 		if ref == "" {
 			break
@@ -93,13 +108,25 @@ func (c *Client) dropReadOnly(ctx context.Context, k *Kind, d *Doc) {
 		}
 		s, _ = cur.(map[string]any)
 	}
-	props, _ := s["properties"].(map[string]any)
-	if s == nil || s["additionalProperties"] != false || props == nil {
+	return s
+}
+
+// mergeLive makes a PUT update a merge: fields the manifest leaves out keep their live values, so
+// an update changes only what the manifest names. Only top-level fields the update body schema
+// declares are copied (never UpdateOmit or secret fields); without the API's OpenAPI document
+// nothing is merged.
+func (c *Client) mergeLive(ctx context.Context, k *Kind, body, live map[string]any) {
+	if k.updateMethod() != http.MethodPut || live == nil {
 		return
 	}
-	for f := range d.Spec {
-		if _, ok := props[f]; !ok {
-			delete(d.Spec, f)
+	m, t := route(k, OpUpdate)
+	props, _ := c.bodySchema(ctx, m, t)["properties"].(map[string]any)
+	for f, v := range live {
+		if _, set := body[f]; set || v == nil || slices.Contains(k.UpdateOmit, f) || slices.Contains(k.SecretFields, f) {
+			continue
+		}
+		if _, ok := props[f]; ok {
+			body[f] = v
 		}
 	}
 }

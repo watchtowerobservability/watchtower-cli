@@ -320,6 +320,7 @@ func (c *Client) Update(ctx context.Context, k *Kind, it Item, name string, spec
 	}
 	var out map[string]any
 	body := withName(k, name, spec)
+	c.mergeLive(ctx, k, body, it.Body)
 	var err error
 	switch {
 	case k.Singleton:

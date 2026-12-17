@@ -16,7 +16,8 @@ import (
 
 const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [-f watchtower.yaml] [--kinds Monitor,AlertRule] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
 	"       wtctl apply -f <dir|file> --project <id> (or --org <id> for org-only manifests) [--kinds Monitor,AlertRule] [--dry-run] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
-	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--prune]\n" +
+	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--part alerts,catalog] [--prune] [--json]\n" +
+	"       wtctl status [-f watchtower.json] [--part alerts,catalog] [--json]   (what apply would change; exit 0, nothing written)\n" +
 	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir>]"
 
 // secretOut receives secrets the API shows once; a variable so tests can capture it.
@@ -24,7 +25,7 @@ var secretOut io.Writer = os.Stderr
 
 type asCodeOpts struct {
 	api, key, project, org, file, kinds, outDir string
-	dryRun, prune, pruneUnmanaged               bool
+	dryRun, prune, pruneUnmanaged, json         bool
 }
 
 func (o *asCodeOpts) flags(name string) *flag.FlagSet {
@@ -34,11 +35,15 @@ func (o *asCodeOpts) flags(name string) *flag.FlagSet {
 	fs.StringVar(&o.project, "project", os.Getenv("WT_PROJECT"), "project id; default $WT_PROJECT")
 	fs.StringVar(&o.org, "org", os.Getenv("WT_ORG"), "org id for org-only manifests (Project, ApiKey, ...) applied without --project; default $WT_ORG, else the key's org")
 	dflt := ""
-	if _, err := os.Stat("watchtower.yaml"); err == nil {
-		dflt = "watchtower.yaml"
+	for _, f := range []string{"watchtower.yaml", "watchtower.json"} {
+		if dflt == "" && fileExists(f) {
+			dflt = f
+		}
 	}
-	fs.StringVar(&o.file, "f", dflt, "manifest file or directory, or a watchtower.yaml bundle (default ./watchtower.yaml)")
+	fs.StringVar(&o.file, "f", dflt, "manifest file or directory, or a watchtower.yaml/.json bundle (default ./watchtower.yaml, else ./watchtower.json)")
 	fs.StringVar(&o.kinds, "kinds", "", "comma-separated kinds: apply, plan and diff read only these from -f (a key with only monitors:write can apply the monitors of a full export); export writes only these")
+	fs.StringVar(&o.kinds, "part", "", "alias of --kinds that also takes bundle sections: alerts, catalog, monitors, slos, receivers, ...")
+	fs.BoolVar(&o.json, "json", false, "print the changes as JSON lines {op, kind, name, fields}")
 	fs.BoolVar(&o.prune, "prune", false, "also delete live resources of the manifests' kinds that no manifest names")
 	fs.BoolVar(&o.pruneUnmanaged, "prune-unmanaged", false, "with --prune, also delete resources not marked managed-by wtctl (made in the console)")
 	return fs
@@ -97,6 +102,9 @@ func onlyKinds(docs []ascode.Doc, kinds string) ([]ascode.Doc, error) {
 	want := map[string]bool{}
 	for _, k := range strings.Split(kinds, ",") {
 		kind := ascode.ByKind(strings.TrimSpace(k))
+		if kind == nil {
+			kind = ascode.ByKind(ascode.PartKind(strings.TrimSpace(k)))
+		}
 		if kind == nil {
 			return nil, fmt.Errorf("--kinds: unknown kind %q", strings.TrimSpace(k))
 		}
@@ -159,6 +167,12 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		return err
 	}
 	done, err := c.Apply(ctx, plan, o.dryRun, secretOut)
+	if o.json {
+		if e := printChanges(out, done); e != nil {
+			return e
+		}
+		return err
+	}
 	for _, ch := range done {
 		if ch.Changed() {
 			fmt.Fprintln(out, ch)

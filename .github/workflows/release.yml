@@ -81,7 +81,7 @@ jobs:
                 "64bit": {url: ($base + "/wtctl_windows_amd64.exe#/wtctl.exe"), hash: $a64},
                 "arm64": {url: ($base + "/wtctl_windows_arm64.exe#/wtctl.exe"), hash: $arm}
               },
-              bin: "wtctl.exe",
+              bin: ["wtctl.exe", ["wtctl.exe", "wt"]],
               checkver: {github: $home},
               autoupdate: {architecture: {
                 "64bit": {url: ($home + "/releases/download/v$version/wtctl_windows_amd64.exe#/wtctl.exe")},
@@ -135,6 +135,7 @@ jobs:
             end
             def install
               bin.install Dir["wtctl_*"].first => "wtctl"
+              bin.install_symlink "wtctl" => "wt"
             end
             test do
               system "#{bin}/wtctl", "--help"

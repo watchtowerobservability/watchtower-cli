@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0 (2026-12-17)
+
+- `wt` is the same binary as `wtctl` (Homebrew links it, Scoop adds a shim, npm already had it).
+- New commands: `issues ls/show/resolve/ignore`, `conditions ls/close`, `alerts ls/test/backtest/silence`,
+  `checkins ls`, `keys ls/create/rotate --write-env` (never prints the secret), `erase user --preview`,
+  `logs search`, `logs agg`, `query '<sql|kql>'`, `status`, `dev` (local sink for `WT_DEV`) and
+  `doctor --runtime` (SDK version, preload, keys, ingest, clock skew inside a container).
+- `--json` on every command; logs `--service/--level/--logger/--attr`.
+- `apply/diff/status` read `watchtower.json`, take `--part`, and update with PUT-merge (fields the file
+  leaves out are kept; nothing is deleted without `--prune`).
+- `deploy mark --service --version --committed-at`; `wtctl deploy` is listed in `--help`.
+- Token from `WT_TOKEN`, `WT_API_KEY`, the login context or `~/.config/watchtower/`.
+
 ## 0.8.1 (2026-12-15)
 
 - The npm package ships this CHANGELOG.md. No change to the binary.

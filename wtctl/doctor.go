@@ -122,11 +122,16 @@ func (d *doctor) get(ctx context.Context, url, key string) (*http.Response, []by
 func doctorMain(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print {\"checks\":[...],\"ok\":bool} instead of text")
+	rt := fs.Bool("runtime", runtimeDetected(), "check this app/container: SDK version, preload, keys, ingest, clock, last flush (default on when ./node_modules has the SDK or $WT_INGEST_KEY is set)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	diagRuntime = *rt
 	return runDiagnostics(ctx, out, *asJSON, "error", false)
 }
+
+// diagRuntime adds the runtime checks to `wtctl doctor`; the API checks then run only when an API URL is set.
+var diagRuntime bool
 
 // runDiagnostics runs the doctor checks (plus the project-state checks for `health`), prints text or
 // JSON, and exits 1 when a check at or above failOn exists.
@@ -135,7 +140,12 @@ func runDiagnostics(ctx context.Context, out io.Writer, asJSON bool, failOn stri
 	if asJSON {
 		d.out = io.Discard
 	}
-	d.run(ctx, project)
+	if diagRuntime {
+		d.runtimeChecks(ctx)
+	}
+	if !diagRuntime || firstEnv("WT_API", "WT_API_URL") != "" {
+		d.run(ctx, project)
+	}
 	hit := false
 	for _, c := range d.checks {
 		hit = hit || c.Status == "error" && failOn != "never" || c.Status == "warning" && failOn == "warning"

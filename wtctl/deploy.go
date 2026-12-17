@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 )
 
 // ciSHAEnv are the commit variables CI systems export, first match wins.
@@ -29,10 +30,13 @@ func ciSource() string {
 	return "wtctl"
 }
 
+// deployUsage: Coolify exposes the commit as SOURCE_COMMIT (`--sha "$SOURCE_COMMIT"`).
+const deployUsage = "usage: wtctl deploy [mark] --services a,b,c|--service s [--env production] [--release|--sha|--version <sha>] [--committed-at <RFC 3339>] [--status succeeded|failed|started] [--dir .] [--optional] [--api url --key key --project prj]"
+
 // deployMain is `wtctl deploy`: ensure the release for a commit (with its commit info) exists and
 // record one deployment per service. Both calls are idempotent, so a CI retry is safe.
 func deployMain(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "usage: wtctl deploy [mark] --services a,b,c [--env production] [--release|--sha <sha>] [--status succeeded|failed|started] [--dir .] [--optional] [--api url --key key --project prj]"
+	const usage = deployUsage
 	if len(args) > 0 && args[0] == "mark" {
 		args = args[1:]
 	}
@@ -46,6 +50,9 @@ func deployMain(ctx context.Context, args []string, out io.Writer) error {
 	fs.BoolVar(&optional, "optional", false, "when credentials are missing, warn and exit 0 instead of failing")
 	fs.StringVar(&o.version, "release", "", "release version; default the CI commit sha, else git HEAD")
 	fs.StringVar(&o.version, "sha", "", "alias of --release")
+	fs.StringVar(&o.version, "version", "", "alias of --release")
+	fs.StringVar(&services, "service", "", "alias of --services")
+	committedAt := fs.String("committed-at", "", "commit time (RFC 3339) of --release, recorded on the release when git cannot tell")
 	fs.StringVar(&o.dir, "dir", ".", "git repository")
 	fs.StringVar(&services, "services", "", "comma-separated services shipped; default the project's app and job services seen in the environment")
 	fs.StringVar(&envName, "env", "production", "environment name or id")
@@ -85,6 +92,12 @@ func deployMain(ctx context.Context, args []string, out io.Writer) error {
 	if cs, err := gitCommits(ctx, o.dir, o.version); err == nil && len(cs) > 0 && strings.HasPrefix(cs[0].SHA, o.version[:min(7, len(o.version))]) {
 		rel["commits"] = cs[:1]
 		fmt.Fprintf(out, "commit %.10s %s <%s>\n", cs[0].SHA, cs[0].Message, cs[0].AuthorEmail)
+	}
+	if *committedAt != "" {
+		if _, err := time.Parse(time.RFC3339, *committedAt); err != nil {
+			return fmt.Errorf("--committed-at: %w", err)
+		}
+		rel["commits"] = []map[string]string{{"sha": o.version, "timestamp": *committedAt}}
 	}
 	if ref := firstEnv("GITHUB_REF_NAME", "CI_COMMIT_REF_NAME", "BUILDKITE_BRANCH", "CIRCLE_BRANCH"); ref != "" {
 		rel["ref"] = ref

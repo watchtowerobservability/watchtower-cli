@@ -15,11 +15,13 @@ import (
 )
 
 func main() {
+	tokenFromEnv()
 	args, err := applyContext(os.Args[1:]) // --context / $WT_CONTEXT / current context (contexts.go)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	tokenFromFile()
 	os.Args = append(os.Args[:1], normalizeProjectArgs(args)...) // --project org/slug works wherever an id does
 	if len(os.Args) >= 3 && os.Args[1] == "release" && os.Args[2] == "gate" {
 		// --wait can outlast the 60 s of the other release commands; the flag bounds it.
@@ -115,13 +117,21 @@ func main() {
 		"doctor":       doctorMain,
 		"health":       healthMain,
 		"whoami":       whoamiMain,
+		"issues":       issuesMain,
+		"conditions":   conditionsMain,
+		"alerts":       alertsMain,
+		"checkins":     checkinsMain,
+		"keys":         keysMain,
+		"erase":        eraseMain,
+		"dev":          devMain,
+		"status":       statusMain,
 		"env":          envMain,
 		"version":      versionMain,
 		"--version":    versionMain,
 	} {
 		if len(os.Args) >= 2 && os.Args[1] == name {
 			limit := 30 * time.Minute
-			if name == "gen" || name == "mcp" || name == "logs" {
+			if name == "gen" || name == "mcp" || name == "logs" || name == "dev" {
 				limit = 24 * time.Hour // --duration governs
 			}
 			if name == "tests" {
@@ -141,51 +151,7 @@ func main() {
 		}
 	}
 	if len(os.Args) < 2 || os.Args[1] != "send-test" {
-		fmt.Fprintln(os.Stderr, "usage: wtctl send-test --endpoint <url> --key <wti_...> [--protocol grpc|http]")
-		fmt.Fprintln(os.Stderr, "       wtctl sourcemaps upload <dir> --api <url> --key <key> --project <id> [--release <version>]")
-		fmt.Fprintln(os.Stderr, "       wtctl debug-files upload <path>... --api <url> --key <key> --project <id> [--release <version>]")
-		fmt.Fprintln(os.Stderr, "       "+profileUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       wtctl checks run--api <url> --key <key> --project <id> [--tag ci] [--wait] [--timeout 5m] [--junit out.xml]")
-		fmt.Fprintln(os.Stderr, "       "+ciUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+ciJunitUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+ciPlanUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       wtctl checks import-playwright <file.spec.ts>")
-		fmt.Fprintln(os.Stderr, "       wtctl checks record-mobile --device <preset>|list [--app <build>] [--appium <url>]")
-		fmt.Fprintln(os.Stderr, "       wtctl checks import-postman <collection.json>")
-		fmt.Fprintln(os.Stderr, "       wtctl checks import-curl '<curl command>' | <file> | -")
-		fmt.Fprintln(os.Stderr, "       "+checksWatchUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       wtctl rules import <rules.yaml> --api <url> --key <key> --project <id>")
-		fmt.Fprintln(os.Stderr, "       wtctl routing import-alertmanager <alertmanager.yaml> --api <url> --key <key> --project <id> [--apply]")
-		fmt.Fprintln(os.Stderr, "       wtctl release create <version> --api <url> --key <key> --project <id> [--commits auto|<range>] [--deploy <env>]")
-		fmt.Fprintln(os.Stderr, "       wtctl release gate <version> --api <url> --key <key> --project <id> [--wait] [--timeout 30m]   (exit 0 pass, 1 fail, 2 timeout or insufficient data)")
-		fmt.Fprintln(os.Stderr, "       "+genreplay.GenUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(asCodeUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+importUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+migrateUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+shadowUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+completionUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       wtctl doctor [--json] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(datasetsUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(evalsUsage[len("usage: "):], "\n", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+promptsUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(mcpUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(instrumentUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(dashboardsUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(monitorsUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+kafkaUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+backupUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+archiveUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(pluginUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+restoreUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+chTuneUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(queryUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(contextUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(spansUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+selfUpdateUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+strings.ReplaceAll(testsUsage[len("usage: "):], "\n       ", "\n       "))
-		fmt.Fprintln(os.Stderr, "       "+versionUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       "+provisionUsage[len("usage: "):])
-		fmt.Fprintln(os.Stderr, "       wtctl gatus config --api <url> --key <key> --project <slug> --project-id <prj_...> [--env <e>]")
+		printUsage(os.Stderr)
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("send-test", flag.ExitOnError)
@@ -223,4 +189,58 @@ func helpExit(err error, args []string) bool {
 		}
 	}
 	return false
+}
+
+// printUsage writes the top-level `wtctl` usage, one line per command.
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, "usage: wtctl send-test --endpoint <url> --key <wti_...> [--protocol grpc|http]")
+	fmt.Fprintln(w, "       wtctl sourcemaps upload <dir> --api <url> --key <key> --project <id> [--release <version>]")
+	fmt.Fprintln(w, "       wtctl debug-files upload <path>... --api <url> --key <key> --project <id> [--release <version>]")
+	fmt.Fprintln(w, "       "+profileUsage[len("usage: "):])
+	fmt.Fprintln(w, "       wtctl checks run--api <url> --key <key> --project <id> [--tag ci] [--wait] [--timeout 5m] [--junit out.xml]")
+	fmt.Fprintln(w, "       "+ciUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+ciJunitUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+ciPlanUsage[len("usage: "):])
+	fmt.Fprintln(w, "       wtctl checks import-playwright <file.spec.ts>")
+	fmt.Fprintln(w, "       wtctl checks record-mobile --device <preset>|list [--app <build>] [--appium <url>]")
+	fmt.Fprintln(w, "       wtctl checks import-postman <collection.json>")
+	fmt.Fprintln(w, "       wtctl checks import-curl '<curl command>' | <file> | -")
+	fmt.Fprintln(w, "       "+checksWatchUsage[len("usage: "):])
+	fmt.Fprintln(w, "       wtctl rules import <rules.yaml> --api <url> --key <key> --project <id>")
+	fmt.Fprintln(w, "       wtctl routing import-alertmanager <alertmanager.yaml> --api <url> --key <key> --project <id> [--apply]")
+	fmt.Fprintln(w, "       "+deployUsage[len("usage: "):])
+	fmt.Fprintln(w, "       wtctl release create <version> --api <url> --key <key> --project <id> [--commits auto|<range>] [--deploy <env>]")
+	fmt.Fprintln(w, "       wtctl release gate <version> --api <url> --key <key> --project <id> [--wait] [--timeout 30m]   (exit 0 pass, 1 fail, 2 timeout or insufficient data)")
+	fmt.Fprintln(w, "       "+genreplay.GenUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(asCodeUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+importUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+migrateUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+shadowUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+completionUsage[len("usage: "):])
+	fmt.Fprintln(w, "       wtctl doctor [--json] [--runtime] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(opsUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(keysUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       wtctl dev [--addr 127.0.0.1:4318] [--signals logs,traces,metrics] [--json]   (local OTLP/HTTP sink, readable stream)")
+	fmt.Fprintln(w, "       (the binary also answers to `wt`; the token comes from --key, $WT_TOKEN, $WT_API_KEY, wtctl login or ~/.config/watchtower/token)")
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(datasetsUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(evalsUsage[len("usage: "):], "\n", "\n       "))
+	fmt.Fprintln(w, "       "+promptsUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(mcpUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(instrumentUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(dashboardsUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(monitorsUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+kafkaUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+backupUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+archiveUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(pluginUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+restoreUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+chTuneUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(queryUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(contextUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(spansUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+selfUpdateUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+strings.ReplaceAll(testsUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+versionUsage[len("usage: "):])
+	fmt.Fprintln(w, "       "+provisionUsage[len("usage: "):])
+	fmt.Fprintln(w, "       wtctl gatus config --api <url> --key <key> --project <slug> --project-id <prj_...> [--env <e>]")
 }

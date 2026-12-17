@@ -46,16 +46,25 @@ type wtConfig struct {
 	Contexts map[string]wtContext `json:"contexts"`
 }
 
-// configPath is $WTCTL_CONFIG or <user config dir>/wtctl/config.json.
+// configPath is $WTCTL_CONFIG, else ~/.config/watchtower/config.json ($XDG_CONFIG_HOME honored); a
+// login stored by older releases under <user config dir>/wtctl/config.json is still read while the new file is absent.
 func configPath() (string, error) {
 	if p := os.Getenv("WTCTL_CONFIG"); p != "" {
 		return p, nil
 	}
-	d, err := os.UserConfigDir()
+	p, err := watchtowerDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "wtctl", "config.json"), nil
+	p = filepath.Join(p, "config.json")
+	if _, err := os.Stat(p); err != nil {
+		if d, e := os.UserConfigDir(); e == nil {
+			if old := filepath.Join(d, "wtctl", "config.json"); fileExists(old) {
+				return old, nil
+			}
+		}
+	}
+	return p, nil
 }
 
 func loadConfig() (wtConfig, string, error) {

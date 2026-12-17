@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,10 +22,13 @@ import (
 // Telemetry from the terminal (PLT-021): `wtctl query logs|traces|metrics` over the query API and
 // `wtctl logs tail [--follow]` over the logs/tail SSE stream, as a table or JSON lines.
 
-const queryUsage = `usage: wtctl query logs [--text t] [--services a,b] [--severities error,warn] [--since 1h] [--limit 100] [-o table|json]
+const queryUsage = `usage: wtctl query '<SELECT ... | KQL>' [--lang sql|kql|lucene|pipe] [--since 1h] [--limit 1000] [--json]
+       wtctl query logs [--text t] [--services a,b] [--severities error,warn] [--since 1h] [--limit 100] [-o table|json]
        wtctl query traces '<TraceQL>' [--since 1h] [--limit 20] [-o table|json]
        wtctl query metrics '<PromQL>' [--since 1h] [--step 60s] [-o table|json]
-       wtctl logs tail [--follow] [--text t] [--services a,b] [--severities error] [-o table|json]
+       wtctl logs search 'text' [--since 2h] [--attr k:eq:v] [--service s] [--level warn] [--logger ebay:*] [--limit 200] [--json]
+       wtctl logs agg --field logger.name [--since 24h] [--top 20] [--json]
+       wtctl logs tail [--follow] [--service s] [--level warn] [--logger ebay:*] [--attr platform=ebay] [--text t] [--services a,b] [--severities error] [-o table|json]
        (--api --key --project, $WT_API_URL $WT_API_KEY $WT_PROJECT, or a context from wtctl login)`
 
 type queryOpts struct {
@@ -33,6 +37,9 @@ type queryOpts struct {
 	since time.Duration
 
 	limit int
+
+	attrs  repeated // key:op:value (or key=value), all must match
+	logger string   // logger.name glob, e.g. ebay:*
 }
 
 func (o *queryOpts) flags(fs *flag.FlagSet, limit int) {
@@ -43,6 +50,11 @@ func (o *queryOpts) flags(fs *flag.FlagSet, limit int) {
 	fs.StringVar(&o.text, "text", "", "terms that must all occur in the log body")
 	fs.StringVar(&o.services, "services", "", "comma-separated service names")
 	fs.StringVar(&o.severities, "severities", "", "comma-separated severities")
+	fs.StringVar(&o.services, "service", "", "alias of --services")
+	fs.StringVar(&o.severities, "level", "", "alias of --severities")
+	fs.Var(&o.attrs, "attr", "attribute filter key:eq:value (or key=value), repeatable")
+	fs.StringVar(&o.logger, "logger", "", "logger.name, * matches any run (ebay:*)")
+	fs.BoolFunc("json", "same as -o json", func(string) error { o.output = "json"; return nil })
 	fs.DurationVar(&o.since, "since", time.Hour, "how far back")
 	fs.IntVar(&o.limit, "limit", limit, "rows")
 }
@@ -60,6 +72,9 @@ func (o *queryOpts) base() (string, error) {
 func queryMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(queryUsage)
+	}
+	if args[0] != "logs" && args[0] != "traces" && args[0] != "metrics" {
+		return queryText(ctx, args, out)
 	}
 	var o queryOpts
 	fs := flag.NewFlagSet("query "+args[0], flag.ContinueOnError)
@@ -81,17 +96,23 @@ func queryMain(ctx context.Context, args []string, out io.Writer) error {
 	from := now.Add(-o.since).Format(time.RFC3339)
 	switch args[0] {
 	case "logs":
+		if len(pos) == 1 && o.text == "" { // `logs search 'text'`
+			o.text = pos[0]
+		}
 		q := url.Values{"from": {from}, "limit": {strconv.Itoa(o.limit)}}
 		setIf(q, "text", o.text)
 		setIf(q, "services", o.services)
 		setIf(q, "severities", o.severities)
+		for _, a := range o.apiAttrs() {
+			q.Add("attr", a)
+		}
 		var r struct {
 			Data []map[string]any `json:"data"`
 		}
 		if err := call(ctx, http.MethodGet, base+"/logs/search?"+q.Encode(), o.key, nil, &r); err != nil {
 			return err
 		}
-		return printLogs(out, o.output, r.Data)
+		return printLogs(out, o.output, slices.DeleteFunc(r.Data, func(m map[string]any) bool { return !o.match(m) }))
 	case "traces":
 		if len(pos) != 1 {
 			return errors.New(queryUsage)
@@ -198,6 +219,9 @@ func valueOr(v any) any {
 }
 
 func logsMain(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && (args[0] == "search" || args[0] == "agg") {
+		return logsSearchAgg(ctx, args, out)
+	}
 	if len(args) == 0 || args[0] != "tail" {
 		return errors.New(queryUsage)
 	}
@@ -214,9 +238,13 @@ func logsMain(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if !*follow {
-		return queryMain(ctx, []string{"logs", "--limit", strconv.Itoa(o.limit), "--since", o.since.String(), "-o", o.output,
-			"--text", o.text, "--services", o.services, "--severities", o.severities,
-			"--api", o.api, "--key", o.key, "--project", o.project}, out)
+		a := []string{"logs", "--limit", strconv.Itoa(o.limit), "--since", o.since.String(), "-o", o.output,
+			"--text", o.text, "--services", o.services, "--severities", o.severities, "--logger", o.logger,
+			"--api", o.api, "--key", o.key, "--project", o.project}
+		for _, x := range o.attrs {
+			a = append(a, "--attr", x)
+		}
+		return queryMain(ctx, a, out)
 	}
 	q := url.Values{}
 	setIf(q, "text", o.text)
@@ -237,11 +265,11 @@ func logsMain(ctx context.Context, args []string, out io.Writer) error {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("logs tail: %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
-	return followSSE(resp.Body, o.output, out)
+	return followSSE(resp.Body, o.output, out, o.match)
 }
 
 // followSSE prints each `log` event as it arrives; `end` and `error` events stop the stream.
-func followSSE(body io.Reader, format string, out io.Writer) error {
+func followSSE(body io.Reader, format string, out io.Writer, keep func(map[string]any) bool) error {
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	event, data := "", ""
@@ -256,7 +284,7 @@ func followSSE(body io.Reader, format string, out io.Writer) error {
 			switch event {
 			case "log":
 				var r map[string]any
-				if err := json.Unmarshal([]byte(data), &r); err == nil {
+				if err := json.Unmarshal([]byte(data), &r); err == nil && (keep == nil || keep(r)) {
 					if format == "json" {
 						fmt.Fprintln(out, data)
 					} else if err := printLogLine(out, r); err != nil {
