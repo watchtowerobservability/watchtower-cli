@@ -491,6 +491,7 @@ var labelKeys = map[string]string{
 	ComposeProjectLabel: "container.compose.project", ComposeServiceLabel: "container.compose.service",
 	"coolify.applicationId": "coolify.application_id", "coolify.projectName": "coolify.project",
 	"coolify.serviceName": "coolify.service", "coolify.name": "coolify.name", "coolify.environmentName": "coolify.environment",
+	"coolify.applicationUuid": "coolify.application_uuid", "coolify.resourceName": "coolify.resource_name",
 }
 
 // PromName converts an OTLP metric name to a PromQL-safe one: every character outside

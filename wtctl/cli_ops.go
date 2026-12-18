@@ -20,8 +20,9 @@ import (
 // failed call.
 
 const opsUsage = `usage: wtctl issues ls [--status unresolved] [--query q] [--limit 50] | show <id> | resolve <id> [--in-release v|--next-release] | ignore <id> [--for 24h] [--count n]
-       wtctl conditions ls [--kind k] [--state open|closed|all] | close <key> [--resolution text]
+       wtctl conditions ls [--kind k] [--state open|closed|all] | close <key> [--resolution text] | close-all --key-prefix p [--resolution text]
        wtctl alerts ls [--state firing] | test <rule> [--receiver id] | backtest <rule> [--since 24h] | silence <rule> --for 1h --reason text
+       wtctl receivers ls | test <name|id> [--dry-run]
        wtctl checkins ls
        (all take --json and --api --key --project, or $WT_API_URL $WT_TOKEN/$WT_API_KEY $WT_PROJECT)`
 
@@ -200,6 +201,29 @@ func conditionsMain(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		return o.emit(out, rows, "key", "kind", "state", "recheck_overdue", "severity", "owner", "occurrences", "opened_at", "message")
+	case "close-all":
+		prefix := fs.String("key-prefix", "", "close every open condition whose key starts with this (required)")
+		res := fs.String("resolution", "", "why they closed (default closed)")
+		_, base, err := parseSub(fs, &o, args[1:], 0)
+		if err != nil {
+			return err
+		}
+		if *prefix == "" {
+			return errors.New("--key-prefix is required: closing every condition is not a bulk close")
+		}
+		body := map[string]any{"key_prefix": *prefix}
+		if *res != "" {
+			body["resolution"] = *res
+		}
+		var v map[string]any
+		if err := call(ctx, http.MethodPost, base+"/conditions/close", o.key, body, &v); err != nil {
+			return err
+		}
+		if o.json {
+			return emitOne(out, v)
+		}
+		_, err = fmt.Fprintf(out, "closed %v under %s\n", v["closed"], *prefix)
+		return err
 	case "close":
 		res := fs.String("resolution", "", "why it closed (default closed)")
 		pos, base, err := parseSub(fs, &o, args[1:], 1)

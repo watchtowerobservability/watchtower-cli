@@ -54,3 +54,27 @@ func TestBacktestDigestPreview(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// `receivers test <name>` resolves the name and posts the waiting test; a failed delivery errors.
+func TestReceiversTest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/projects/p/receivers":
+			_, _ = w.Write([]byte(`{"data":[{"id":"rcv_1","name":"ops-mail","kind":"email"}],"next_cursor":null}`))
+		case "/v1/projects/p/receivers/rcv_1/test":
+			_, _ = w.Write([]byte(`{"notification_id":"n1","delivery":"failed","reason":"bounced"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	err := receiversMain(context.Background(), []string{"test", "--api", srv.URL, "--key", "k", "--project", "p", "ops-mail"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "bounced") || !strings.Contains(out.String(), "n1 to ops-mail: failed") {
+		t.Fatalf("err %v out %s", err, out.String())
+	}
+	err = receiversMain(context.Background(), []string{"test", "--api", srv.URL, "--key", "k", "--project", "p", "nope"}, &out)
+	if err == nil || !strings.Contains(err.Error(), `no receiver "nope"`) {
+		t.Fatalf("err %v", err)
+	}
+}

@@ -1,6 +1,6 @@
 {
   "name": "@watchtowerobservability/cli",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Watchtower command line client (downloads and verifies the release binary)",
   "license": "Apache-2.0",
   "repository": "github:watchtowerobservability/watchtower-cli",

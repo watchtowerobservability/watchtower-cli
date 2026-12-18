@@ -122,6 +122,7 @@ func main() {
 		"issues":         issuesMain,
 		"conditions":     conditionsMain,
 		"alerts":         alertsMain,
+		"receivers":      receiversMain,
 		"checkins":       checkinsMain,
 		"keys":           keysMain,
 		"erase":          eraseMain,

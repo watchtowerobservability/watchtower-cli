@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 (2026-12-18)
+- `wt receivers test <name|id>` waits (bounded, on the server) for the final delivery state and exits non-zero when it failed; `--dry-run` sends `dry_run: true`, so the message is rendered and checked without being delivered.
+- `wt conditions close-all --key-prefix <p> [--resolution text]`: closes every open condition whose key starts with the prefix and prints how many closed (an empty prefix is refused).
+- `wt mail-transport set --from <verified sender> [--org <org>]`: sets the org mail sender address and keeps the stored key.
+- Already present and unchanged: `wt logs tail -f` (SSE; `--service`, `--logger`, `--level`, `--attr`), `wt whoami` (scopes or role), `wt sourcemaps upload`.
+
 ## 0.10.1 (2026-12-18)
 - `wtctl --help` lists `wtctl deploy --sha <sha> --services <a,b>` (alias `wtctl deploy mark`) as its own line, next to the full `deploy` flags.
 
