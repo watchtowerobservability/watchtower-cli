@@ -250,6 +250,10 @@ func logsMain(ctx context.Context, args []string, out io.Writer) error {
 	setIf(q, "text", o.text)
 	setIf(q, "services", o.services)
 	setIf(q, "severities", o.severities)
+	setIf(q, "logger", o.logger)
+	for _, a := range o.apiAttrs() {
+		q.Add("attr", a)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/logs/tail?"+q.Encode(), nil)
 	if err != nil {
 		return err

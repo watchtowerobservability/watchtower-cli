@@ -41,10 +41,13 @@ func keysMain(ctx context.Context, args []string, out io.Writer) error {
 	case "create":
 		scope := fs.String("scope", "", "comma-separated scopes, e.g. ingest:logs,ingest:traces,ingest:errors")
 		env := fs.String("env", "production", "environment name or id")
-		fs.Bool("bind-project", true, "accepted for compatibility: a project credential is always bound to --project")
+		bind := fs.Bool("bind-project", true, "a project credential is always bound to --project; false is refused")
 		pos, base, err := parseSub(fs, &o, args[1:], 1)
 		if err != nil {
 			return err
+		}
+		if !*bind {
+			return errors.New("--bind-project=false: keys create makes project credentials only; mint org keys in Settings")
 		}
 		if *scope == "" || *envFile == "" {
 			return errors.New("--scope and --write-env are required (the secret is never printed)\n" + keysUsage)

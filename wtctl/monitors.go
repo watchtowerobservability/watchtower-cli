@@ -13,6 +13,7 @@ import (
 )
 
 const monitorsUsage = `usage: wtctl monitors list [--status active|retired|paused] [--service <name>] [--limit 100] [--project <id|slug|org/slug>]
+       wtctl monitors create --url <https://host/healthz> --service <name> [--name n] [--env production] [--interval 60]   (HTTP uptime monitor)
        wtctl monitors prune --service <name> [--dry-run] [--project <id|slug|org/slug>]   (retire the auto-created cron monitors of <name> whose job no longer exists)`
 
 // monitorsMain is `wtctl monitors`: list monitors (also the retired ones the SDK's cron integration
@@ -28,6 +29,10 @@ func monitorsMain(ctx context.Context, args []string, out io.Writer) error {
 	service := fs.String("service", "", "the service (WT_SERVICE) the monitors belong to")
 	status := fs.String("status", "", "list: only monitors in this state (retired lists what prune or the worker start retired)")
 	limit := fs.Int("limit", 100, "list: page size")
+	target := fs.String("url", "", "create: the URL the HTTP monitor checks")
+	name := fs.String("name", "", "create: monitor name (default: the service, else the URL)")
+	env := fs.String("env", "production", "create: environment name or id")
+	interval := fs.Int("interval", 60, "create: seconds between checks")
 	dry := fs.Bool("dry-run", false, "prune: say what would be retired and change nothing")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -69,6 +74,21 @@ func monitorsMain(ctx context.Context, args []string, out io.Writer) error {
 			fmt.Fprintf(out, "more: next cursor %s (raise --limit)\n", *page.NextCursor)
 		}
 		return nil
+	case "create":
+		if *target == "" {
+			return errors.New("monitors create needs --url <http(s) URL>")
+		}
+		envID, err := findEnvID(ctx, strings.TrimSuffix(base, "/monitors"), *key, *env)
+		if err != nil {
+			return err
+		}
+		body := httpMonitor(*target, *name, *service, envID, *interval)
+		var m struct{ ID, Name string }
+		if err := call(ctx, "POST", base, *key, body, &m); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "created %s (%s)\n", m.Name, m.ID)
+		return nil
 	case "prune":
 		if *service == "" {
 			return errors.New("monitors prune needs --service <name>")
@@ -94,4 +114,20 @@ func monitorsMain(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	return errors.New(monitorsUsage)
+}
+
+// httpMonitor is the POST /monitors body of an HTTP uptime check of target.
+func httpMonitor(target, name, service, envID string, interval int) map[string]any {
+	if name == "" {
+		name = service
+	}
+	if name == "" {
+		name = target
+	}
+	body := map[string]any{"env_id": envID, "name": name, "kind": "http",
+		"config": map[string]any{"url": target}, "interval_s": interval}
+	if service != "" {
+		body["service"] = service
+	}
+	return body
 }

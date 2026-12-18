@@ -43,8 +43,8 @@ func longestLiteral(glob string) (best string) {
 	return best
 }
 
-// match applies --attr and --logger to one log row on the client: the live tail has no attr
-// parameter, and a logger glob is only approximated by the server.
+// match re-applies --attr and --logger to one log row on the client (the server filters too; older
+// servers ignored the tail filters).
 func (o *queryOpts) match(r map[string]any) bool {
 	attrs, _ := r["attrs"].(map[string]any)
 	get := func(k string) (string, bool) {

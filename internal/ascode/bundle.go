@@ -12,6 +12,7 @@ import (
 // `routing`, which is the tree itself.
 var bundleKeys = map[string]string{
 	"monitors": "Monitor", "slos": "Slo", "services": "ServiceCatalog", "alert_rules": "AlertRule",
+	"alertRules": "AlertRule", "report_schedules": "ReportSchedule", "reportSchedules": "ReportSchedule",
 	"routing": "Routing", "receivers": "Receiver", "maintenance_windows": "MaintenanceWindow",
 	"dashboards": "Dashboard", "quality_gates": "QualityGate", "environments": "Environment",
 	"templates": "Template", "time_intervals": "TimeInterval", "escalation_policies": "EscalationPolicy",

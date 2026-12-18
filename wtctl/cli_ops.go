@@ -199,7 +199,7 @@ func conditionsMain(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return o.emit(out, rows, "key", "kind", "state", "severity", "owner", "occurrences", "opened_at", "message")
+		return o.emit(out, rows, "key", "kind", "state", "recheck_overdue", "severity", "owner", "occurrences", "opened_at", "message")
 	case "close":
 		res := fs.String("resolution", "", "why it closed (default closed)")
 		pos, base, err := parseSub(fs, &o, args[1:], 1)
@@ -233,15 +233,9 @@ func checkinsMain(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	all, err := listPages(ctx, base+"/monitors", o.key, 5000)
+	rows, err := listPages(ctx, base+"/checkins", o.key, 5000)
 	if err != nil {
 		return err
 	}
-	var rows []map[string]any
-	for _, m := range all {
-		if m["kind"] == "heartbeat" { // check-in monitors (cron, heartbeat, queue jobs) are kind heartbeat
-			rows = append(rows, m)
-		}
-	}
-	return o.emit(out, rows, "id", "name", "status", "service", "interval_s")
+	return o.emit(out, rows, "name", "expect_every_s", "grace_s", "last_status", "last_at", "overdue")
 }

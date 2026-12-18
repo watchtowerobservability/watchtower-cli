@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -67,18 +69,23 @@ func alertsMain(ctx context.Context, args []string, out io.Writer) error {
 		_, err = fmt.Fprintf(out, "test notification %v sent to %s\n", v["notification_id"], *recv)
 		return err
 	case "backtest":
-		since := fs.Duration("since", 24*time.Hour, "how far back to replay the rule")
+		since := daysDur(24 * time.Hour)
+		fs.Var(&since, "since", "how far back to replay the rule (30m, 24h, 7d)")
 		pos, base, err := parseSub(fs, &o, args[1:], 1)
 		if err != nil {
 			return err
 		}
+		now := time.Now().UTC()
 		id, _, err := findRule(ctx, base, o.key, pos[0])
 		if err != nil {
+			// a digest is a report schedule, not a rule: preview what it would send
+			if done, perr := digestPreview(ctx, base, o, pos[0], now.Add(-time.Duration(since)), now, out); done {
+				return perr
+			}
 			return err
 		}
-		now := time.Now().UTC()
 		var v map[string]any
-		body := map[string]any{"rule_id": id, "from": now.Add(-*since).Format(time.RFC3339), "to": now.Format(time.RFC3339)}
+		body := map[string]any{"rule_id": id, "from": now.Add(-time.Duration(since)).Format(time.RFC3339), "to": now.Format(time.RFC3339)}
 		if err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v); err != nil {
 			return err
 		}
@@ -150,4 +157,57 @@ func findRule(ctx context.Context, base, key, ref string) (string, string, error
 		}
 	}
 	return "", "", fmt.Errorf("no alert rule %q", ref)
+}
+
+// daysDur is a duration flag that also takes whole days (7d).
+type daysDur time.Duration
+
+func (d *daysDur) String() string { return time.Duration(*d).String() }
+
+func (d *daysDur) Set(s string) error {
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.Atoi(n)
+		if err != nil || days < 1 {
+			return fmt.Errorf("bad duration %q", s)
+		}
+		*d = daysDur(time.Duration(days) * 24 * time.Hour)
+		return nil
+	}
+	v, err := time.ParseDuration(s)
+	*d = daysDur(v)
+	return err
+}
+
+// digestPreview prints what the ops_digest report schedule named ref (id or name) would send
+// for [from, to). done is false when no such schedule exists.
+func digestPreview(ctx context.Context, base string, o apiOpts, ref string, from, to time.Time, out io.Writer) (bool, error) {
+	rows, err := listPages(ctx, base+"/report-schedules", o.key, 1000)
+	if err != nil {
+		return false, nil
+	}
+	for _, r := range rows {
+		if (r["id"] != ref && r["name"] != ref) || r["kind"] != "ops_digest" {
+			continue
+		}
+		q := url.Values{"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}}
+		var v map[string]any
+		id, _ := r["id"].(string)
+		if err := call(ctx, http.MethodGet, base+"/report-schedules/"+url.PathEscape(id)+"/preview?"+q.Encode(), o.key, nil, &v); err != nil {
+			return true, err
+		}
+		if o.json {
+			return true, emitOne(out, v)
+		}
+		items, _ := v["rows"].([]any)
+		for _, it := range items {
+			if c, ok := it.([]any); ok && len(c) == 3 {
+				if _, err := fmt.Fprintf(out, "%-15v %v (%v)\n", c[0], c[1], c[2]); err != nil {
+					return true, err
+				}
+			}
+		}
+		_, err := fmt.Fprintf(out, "digest preview: %d row(s), nothing sent\n", len(items))
+		return true, err
+	}
+	return false, nil
 }

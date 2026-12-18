@@ -26,8 +26,9 @@ func TestSelectorMatch(t *testing.T) {
 		{Selector{Images: []string{"re:^redis(:|$)"}}, "a", "redis:7", nil, true},
 		{Selector{Images: []string{"redis"}}, "a", "postgres:17", nil, false},
 		{Selector{Services: []string{"ap?"}}, "a", "i", svc, true},
-		{Selector{Services: []string{"*"}}, "a", "i", nil, false},                        // no compose label at all
-		{Selector{Names: []string{"a"}, Services: []string{"db"}}, "a", "i", svc, false}, // ANDed
+		{Selector{Services: []string{"*"}}, "a", "i", nil, false},                                                                        // no compose label at all
+		{Selector{Names: []string{"a"}, Services: []string{"db"}}, "a", "i", svc, false},                                                 // ANDed
+		{Selector{Services: []string{"crossly-worker"}}, "a", "i", map[string]string{"coolify.applicationUuid": "crossly-worker"}, true}, // plain docker run
 	} {
 		if err := c.s.Compile(); err != nil {
 			t.Fatal(err)

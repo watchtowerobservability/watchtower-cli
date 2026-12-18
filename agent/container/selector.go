@@ -15,7 +15,8 @@ type Selector struct {
 	// Images are globs (`*`, `?`) on the image reference, with or without its tag or digest, or
 	// regular expressions when prefixed `re:`.
 	Images []string `json:"images"`
-	// Services are globs on the compose service label (com.docker.compose.service).
+	// Services are globs on the compose service label (com.docker.compose.service), or on
+	// coolify.applicationUuid / coolify.serviceName for plain `docker run` containers Coolify labelled.
 	Services []string `json:"compose_services"`
 
 	names, images, services []*regexp.Regexp
@@ -100,8 +101,14 @@ func (s *Selector) Match(name, image string, labels map[string]string) bool {
 	if i := strings.LastIndexByte(bare, ':'); i > strings.LastIndexByte(bare, '/') {
 		bare = bare[:i]
 	}
-	if len(s.services) > 0 && labels[ComposeServiceLabel] == "" {
+	svc := []string{}
+	for _, k := range []string{ComposeServiceLabel, "coolify.applicationUuid", "coolify.serviceName"} {
+		if v := labels[k]; v != "" {
+			svc = append(svc, v)
+		}
+	}
+	if len(s.services) > 0 && len(svc) == 0 {
 		return false
 	}
-	return anyMatch(s.names, name) && anyMatch(s.images, image, bare) && anyMatch(s.services, labels[ComposeServiceLabel])
+	return anyMatch(s.names, name) && anyMatch(s.images, image, bare) && anyMatch(s.services, svc...)
 }

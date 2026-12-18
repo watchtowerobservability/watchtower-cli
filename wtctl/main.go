@@ -117,6 +117,7 @@ func main() {
 		"doctor":       doctorMain,
 		"health":       healthMain,
 		"whoami":       whoamiMain,
+		"config":       configMain,
 		"issues":       issuesMain,
 		"conditions":   conditionsMain,
 		"alerts":       alertsMain,
@@ -218,6 +219,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "       "+shadowUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+completionUsage[len("usage: "):])
 	fmt.Fprintln(w, "       wtctl doctor [--json] [--runtime] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
+	fmt.Fprintln(w, "       wtctl config set log-level <glob> <level> --for 30m [--service s] | get | ls | unset <id>   (temporary SDK overrides)")
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(opsUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(keysUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       wtctl dev [--addr 127.0.0.1:4318] [--signals logs,traces,metrics] [--json]   (local OTLP/HTTP sink, readable stream)")

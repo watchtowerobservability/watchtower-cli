@@ -119,6 +119,9 @@ var Kinds = []*Kind{
 	{Name: "RuleGroup", Path: "rule-groups", ByName: true, NoList: true, NoPrune: true},
 	{Name: "LokiRuleGroup", Path: "loki/api/v1/rules", ops: lokiRuleOps{}}, // name: <namespace>/<group>
 	{Name: "MaintenanceWindow", Path: "maintenance-windows"},
+	// A scheduled report such as the daily ops_digest; the API has no update (delete with --prune, apply again).
+	{Name: "ReportSchedule", Path: "report-schedules", CreateOnly: true,
+		Refs: []Ref{{From: "receiver", To: "receiver_id", Kind: "Receiver"}}},
 	{Name: "Silence", Path: "silences", Key: "comment"}, // a silence has no name: its comment is the identity
 	{Name: "Monitor", Path: "monitors", ExportOmit: []string{"last_run_at", "rule_id"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
 	{Name: "Slo", Path: "slos", Refs: []Ref{
