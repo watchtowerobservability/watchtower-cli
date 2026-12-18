@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.1 (2026-12-18)
+- `wtctl --help` lists `wtctl deploy --sha <sha> --services <a,b>` (alias `wtctl deploy mark`) as its own line, next to the full `deploy` flags.
+
 ## 0.10.0 (2026-12-17)
 - `wt config set log-level '<glob>' <level> --for 30m [--service svc]` (also `sample-rate`, `throttle`, `kill calls|metrics`, `redact`), `wt config get`, `wt config ls` (time left) and `wt config unset <id>`: temporary SDK remote-config overrides that revert by themselves.
 - Confirmed under the `wt` name: `wt logs tail -f` (SSE; `--service`, `--logger`, `--level`, `--attr`), `wt login`, `wt whoami` (shows the key's scopes or role) and `wt sourcemaps upload`.
