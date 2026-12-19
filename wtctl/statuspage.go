@@ -22,14 +22,18 @@ import (
 // status_page Receiver plus routes in the project's Routing tree; apply never calls the receiver's
 // test endpoint (a :test would open a real incident on the page).
 type statusPage struct {
-	Name       string `yaml:"name"`
-	Provider   string `yaml:"provider"`
-	Space      string `yaml:"space"` // informational: the hook url/secret already identify the space
-	URL        string `yaml:"url"`   // ${ENV} ref; default ${WT_STATUSPAGE_<NAME>_URL}
-	Secret     string `yaml:"secret"`
+	Name     string `yaml:"name"`
+	Provider string `yaml:"provider"`
+	Space    string `yaml:"space"` // informational: the hook url/secret already identify the space
+	URL      string `yaml:"url"`   // ${ENV} ref; default ${WT_STATUSPAGE_<NAME>_URL}
+	Secret   string `yaml:"secret"`
+	// Receiver names an existing status_page Receiver (the incident webhook) instead of creating status-<name>.
+	Receiver   string `yaml:"receiver"`
 	Components []struct {
 		Monitor string `yaml:"monitor"`
-		Label   string `yaml:"label"` // Forumulate maps the monitor label to the component itself
+		Name    string `yaml:"name"`  // the component on the page (Forumulate maps the monitor label to it)
+		Label   string `yaml:"label"` // older spelling of name
+		Group   string `yaml:"group"` // informational: the page groups components itself
 	} `yaml:"components"`
 }
 
@@ -76,7 +80,7 @@ func loadDocs(path string) ([]ascode.Doc, error) {
 
 // splitStatusPages takes the StatusPage documents and `status_pages` sections out of a YAML stream.
 func splitStatusPages(src []byte) ([]byte, []statusPage, error) {
-	if !bytes.Contains(src, []byte("StatusPage")) && !bytes.Contains(src, []byte("status_pages")) {
+	if !bytes.Contains(src, []byte("tatusPage")) && !bytes.Contains(src, []byte("status_pages")) {
 		return src, nil, nil
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(src))
@@ -110,11 +114,19 @@ func splitStatusPages(src []byte) ([]byte, []statusPage, error) {
 				continue
 			}
 			for i := 0; i+1 < len(root.Content); i += 2 {
-				if root.Content[i].Value != "status_pages" {
+				key := root.Content[i].Value
+				if key != "status_pages" && key != "statusPages" && key != "statusPage" {
 					continue
 				}
 				var ps []statusPage
-				if err := root.Content[i+1].Decode(&ps); err != nil {
+				if root.Content[i+1].Kind == yaml.MappingNode { // statusPage: one page
+					var one statusPage
+					err := root.Content[i+1].Decode(&one)
+					ps = append(ps, one)
+					if err != nil {
+						return nil, nil, fmt.Errorf("%s: %w", key, err)
+					}
+				} else if err := root.Content[i+1].Decode(&ps); err != nil {
 					return nil, nil, fmt.Errorf("status_pages: %w", err)
 				}
 				pages = append(pages, ps...)
@@ -154,9 +166,13 @@ func expandStatusPages(docs []ascode.Doc, pages []statusPage) ([]ascode.Doc, err
 			return "${" + env + suffix + "}"
 		}
 		name := "status-" + p.Name
-		recv = append(recv, map[string]any{"apiVersion": ascode.APIVersion, "kind": "Receiver", "metadata": map[string]any{"name": name},
-			"spec": map[string]any{"kind": "status_page", "secrets": map[string]any{
-				"provider": "${" + env + "_PROVIDER}", "url": ref(p.URL, "_URL"), "secret": ref(p.Secret, "_SECRET")}}})
+		if p.Receiver != "" {
+			name = p.Receiver
+		} else {
+			recv = append(recv, map[string]any{"apiVersion": ascode.APIVersion, "kind": "Receiver", "metadata": map[string]any{"name": name},
+				"spec": map[string]any{"kind": "status_page", "secrets": map[string]any{
+					"provider": "${" + env + "_PROVIDER}", "url": ref(p.URL, "_URL"), "secret": ref(p.Secret, "_SECRET")}}})
+		}
 		for _, c := range p.Components {
 			if c.Monitor == "" {
 				return nil, fmt.Errorf("StatusPage %s: a component needs a monitor", p.Name)
@@ -171,22 +187,23 @@ func expandStatusPages(docs []ascode.Doc, pages []statusPage) ([]ascode.Doc, err
 	if len(pages) == 0 {
 		return docs, nil
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	for _, r := range recv {
-		if err := enc.Encode(r); err != nil {
+	if len(recv) > 0 { // every page may use an existing receiver
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		for _, r := range recv {
+			if err := enc.Encode(r); err != nil {
+				return nil, err
+			}
+		}
+		if err := enc.Close(); err != nil {
 			return nil, err
 		}
+		rdocs, err := ascode.ParseDocs(buf.Bytes())
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, rdocs...)
 	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	b := buf.Bytes()
-	rdocs, err := ascode.ParseDocs(b)
-	if err != nil {
-		return nil, err
-	}
-	docs = append(docs, rdocs...)
 	for i := range docs {
 		if docs[i].Kind == "Routing" {
 			old, _ := docs[i].Spec["routes"].([]any)

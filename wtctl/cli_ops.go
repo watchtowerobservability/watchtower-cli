@@ -20,10 +20,10 @@ import (
 // failed call.
 
 const opsUsage = `usage: wtctl issues ls [--status unresolved] [--query q] [--limit 50] | show <id> | resolve <id> [--in-release v|--next-release] | ignore <id> [--for 24h] [--count n]
-       wtctl conditions ls [--kind k] [--state open|closed|all] | close <key> [--resolution text] | close-all --key-prefix p [--resolution text]
-       wtctl alerts ls [--state firing] | test <rule> [--receiver id] | backtest <rule> [--since 24h] | silence <rule> --for 1h --reason text
+       wtctl conditions ls [--kind k] [--state open|closed|all] [--condition-key k] [--owner o] [--severity s] [--attr k=v]... | close <key> [--resolution text] | close-all --key-prefix p [--resolution text]
+       wtctl alerts ls [--state firing] [--severity s] [--service s] [--receiver id] | rules   (route_warnings: deleted or disabled receivers) | test <rule> [--receiver id] | backtest <rule> [--since 24h] | silence <rule> --for 1h --reason text
        wtctl receivers ls | test <name|id> [--dry-run]
-       wtctl checkins ls
+       wtctl checkins ls | timeline <name|slug|id> [--hours 24]
        (all take --json and --api --key --project, or $WT_API_URL $WT_TOKEN/$WT_API_KEY $WT_PROJECT)`
 
 type apiOpts struct {
@@ -189,6 +189,11 @@ func conditionsMain(ctx context.Context, args []string, out io.Writer) error {
 		kind := fs.String("kind", "", "condition kind")
 		state := fs.String("state", "", "open, closed or all (default all)")
 		limit := fs.Int("limit", 200, "rows")
+		ckey := fs.String("condition-key", "", "exact condition key")
+		owner := fs.String("owner", "", "owner")
+		sev := fs.String("severity", "", "severity")
+		var attrs repeated
+		fs.Var(&attrs, "attr", "k=v attribute filter (repeatable)")
 		_, base, err := parseSub(fs, &o, args[1:], 0)
 		if err != nil {
 			return err
@@ -196,11 +201,17 @@ func conditionsMain(ctx context.Context, args []string, out io.Writer) error {
 		q := url.Values{}
 		setIf(q, "kind", *kind)
 		setIf(q, "state", *state)
+		setIf(q, "key", *ckey)
+		setIf(q, "owner", *owner)
+		setIf(q, "severity", *sev)
+		if err := attrFilters(q, attrs); err != nil {
+			return err
+		}
 		rows, err := listPages(ctx, base+"/conditions?"+q.Encode(), o.key, *limit)
 		if err != nil {
 			return err
 		}
-		return o.emit(out, rows, "key", "kind", "state", "recheck_overdue", "severity", "owner", "occurrences", "opened_at", "message")
+		return o.emit(out, rows, "key", "kind", "state", "recheck_overdue", "severity", "owner", "occurrences", "opened_at", "expires_at", "message")
 	case "close-all":
 		prefix := fs.String("key-prefix", "", "close every open condition whose key starts with this (required)")
 		res := fs.String("resolution", "", "why they closed (default closed)")
@@ -248,6 +259,9 @@ func conditionsMain(ctx context.Context, args []string, out io.Writer) error {
 }
 
 func checkinsMain(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "timeline" {
+		return checkinsTimeline(ctx, args[1:], out)
+	}
 	if len(args) == 0 || (args[0] != "ls" && args[0] != "list") {
 		return errors.New(opsUsage)
 	}
@@ -261,5 +275,5 @@ func checkinsMain(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return o.emit(out, rows, "name", "expect_every_s", "grace_s", "last_status", "last_at", "overdue")
+	return o.emit(out, rows, "monitor_id", "name", "expect_every_s", "grace_s", "last_status", "last_at", "overdue")
 }

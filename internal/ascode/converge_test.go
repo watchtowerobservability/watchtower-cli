@@ -11,7 +11,7 @@ import (
 
 func TestRoutingApplySendsTheLiveVersion(t *testing.T) {
 	c, _ := client(t)
-	docs, err := ascode.ParseDocs([]byte("apiVersion: watchtower.dev/v1\nkind: Routing\nmetadata: {name: r}\nspec: {id: root, receiver: slack}\n"))
+	docs, err := ascode.ParseDocs([]byte("apiVersion: watchtower.dev/v1\nkind: Routing\nmetadata: {name: r}\nspec: {id: root, receiver: slack}\n---\napiVersion: watchtower.dev/v1\nkind: Receiver\nmetadata: {name: slack}\nspec: {kind: slack}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -150,11 +150,15 @@ func (c *Client) resolveRefs(k *Kind, spec map[string]any, strict bool) (map[str
 			setPath(out, r.to(), id)
 		}
 	}
+	if err := c.resolveSigils(out, strict); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
 // refTargets lists the "Kind/name" every reference of the spec points at.
 func refTargets(k *Kind, spec map[string]any) (out []string) {
+	out = sigilTargets(spec)
 	for _, r := range k.Refs {
 		if r.Tree != "" {
 			for _, n := range treeNodes(spec, r.Tree) {

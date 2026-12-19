@@ -146,7 +146,7 @@ func TestSecretRefsFromEnvNeverWrittenToFile(t *testing.T) {
 	if err := exportMain(context.Background(), append([]string{"--kinds", "CheckSecret"}, conn...), &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), "s3cr3t-value") || !strings.Contains(out.String(), "${WT_CHECKSECRET_API_TOKEN_VALUE}") {
+	if strings.Contains(out.String(), "s3cr3t-value") || !strings.Contains(out.String(), "secretRef: env:WT_CHECKSECRET_API_TOKEN_VALUE") {
 		t.Fatalf("export must hold a reference, not the value:\n%s", out.String())
 	}
 	// A literal secret in a manifest is refused before anything is sent.
@@ -155,7 +155,7 @@ func TestSecretRefsFromEnvNeverWrittenToFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := applyMain(context.Background(), append([]string{"-f", dir}, conn...), &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "${ENV} reference") {
+	if err == nil || !strings.Contains(err.Error(), "never a literal value") {
 		t.Fatalf("literal secret accepted: %v", err)
 	}
 	// An unset variable is an error too.

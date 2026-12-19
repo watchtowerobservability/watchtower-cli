@@ -114,6 +114,11 @@ var Kinds = []*Kind{
 		Refs: []Ref{{From: "receiver", Kind: "Receiver", Tree: "routes"}}},
 	{Name: "InhibitRule", Path: "inhibit-rules"},
 	{Name: "AlertRule", Path: "alert-rules", Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
+	// Disable or tune a rule Watchtower made (name = managed key, e.g. "service_silent/checkout"), never by id.
+	{Name: "ManagedRuleOverride", Path: "alert-rules", NoPrune: true, NoDelete: true, ops: managedRuleOps{}},
+	{Name: "AlertSettings", Path: "alert-settings", Singleton: true, NoPrune: true}, // project-wide alerting settings
+	// Per-service settings (name = service; spec e.g. {reports: {on_problem_only: true}}); PATCHed on every apply.
+	{Name: "ServiceSettings", Path: "services", NoList: true, NoPrune: true, NoDelete: true, ops: serviceSettingsOps{}},
 	// A Cloud SIEM detection rule; `wtctl security test` checks one against sample logs before apply.
 	{Name: "SecurityRule", Path: "security/rules", Update: "PATCH"},
 	{Name: "RuleGroup", Path: "rule-groups", ByName: true, NoList: true, NoPrune: true},

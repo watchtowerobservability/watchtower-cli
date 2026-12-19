@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.12.0 (2026-12-19)
+- One format, one engine: `watchtower.yaml`/`watchtower.json` accepts every kind `-f <dir>` knows as a section (kind name, `monitors`, `alertRules`, `alert_rules`; old section names stay aliases), with the same field names; the server's manifest sources accept the same file.
+- `defaults:` per kind merged under every object, and `generate: [{forEach: services | [list], kind, template}]` with `{{item}}`/`{{service}}`; `plan` shows the expanded objects.
+- `plan`/`diff` group changes by kind with counts (`Monitor +3 ~2 -0 =505`) and print the apply order; `--json` adds `paths` (changed field paths).
+- References by name in every id field: `policyRef`, `receiverRef`, `monitorRef`, `teamRef`, `scheduleRef`, `serviceRef`, `envRef` (and `ruleRef`), or the string form `$policy:Name`; a reference to an object created in the same apply resolves after its create. `plan` stops on an unresolved reference before anything is written; `export` writes refs, not ids.
+- `secretRef` in any secret field: `{secretRef: env:NAME}` or `{secretRef: store:<SecretStore>/<key>}` (`${NAME}` still works). `export` writes `secretRef: env:WT_<KIND>_<NAME>_<FIELD>` placeholders (e.g. `WT_RECEIVER_PAGER_URL`); a sealed secret is never drift; a missing variable fails with "secret not provided" and writes nothing.
+- Ownership: `plan` shows each object's owner (`managed_by`: `sdk`, `watchtower:<feature>`, `config:<source>`, `ui`); `--source <name>` stamps `config:<name>` and `--prune` deletes only that source's objects; `sdk`/`watchtower:` objects named in a manifest are adopted (config takes the fields it sets, no recreate). `--json` adds `owner`.
+- Keys starting with `$` or `x-` are ignored; an unknown section names the file and lists the valid sections and kinds.
+- `wt validate` (offline), `wt fmt [--check]` (stable key order, comments kept), `wt export --as-file watchtower.yaml` (common values factored into `defaults:`), `wt schema [--kind K]` (JSON Schema per kind from the API's OpenAPI).
+- `wt services settings <svc> [--reports always|on_problem_only]`: shows the service's settings, or sets `reports`; `on_problem_only` marks a service silent by design (no "stopped reporting" alert, readiness freshness item passes).
+- `wt readiness [--service s] [--failing] [--kind app|infra|job|browser] [--include-archived]`: the definition-of-done check, project items (`mail_transport`, `host_disk`, `alert_routes`, `page_contacts`) and per-service items with their fix; exits 1 when not ready.
+- `wt agents ls | show <id>`: registered agents; a `wt.duplicate_of` label shows as `duplicate_of` plus a warning line (one host-metrics agent per host and project).
+- `wt hosts ls | show <host>`: hosts with their latest metrics and the rules that watch each (managed `host_disk` defaults first).
+- `wt checkins timeline <name|slug|id> [--hours 24]`: a cron monitor's runs (ok, error, in_progress, missed, timeout, late), state and streaks; `wt checkins ls` shows `monitor_id`.
+- `wt alerts ls --receiver <id> --severity <s> --service <s>`; `wt alerts rules` lists rules with `route_warnings` (routes to deleted or disabled receivers).
+- `wt conditions ls --condition-key k --owner o --severity s --attr k=v` (repeatable) and an `expires_at` column for conditions opened with `expire_after`.
+- `wt activity events [--q] [--action] [--account] [--actor] [--from] [--to] [--cursor-at <RFC 3339>] [--total] [--limit]`: the project Activity log from a timestamp cursor, with the matching total.
+- `wt activity stats --by action|actor|day|hour|5m|metadata.<key> [--group f] [--distinct account_id|actor_id]` plus the same filters.
+- `wt erase activity-subject <id>`: one-call Activity subject erase (account and actor, sessions revoked); works with an `erase:activity` key (`wt keys create --scope erase:activity`).
+- Fixed: `wt erase user` panicked on start (its `--key` flag clashed with the API token flag); the subject attribute is now `--subject-key` (default `user.id`).
+
 ## 0.11.0 (2026-12-18)
 - `wt receivers test <name|id>` waits (bounded, on the server) for the final delivery state and exits non-zero when it failed; `--dry-run` sends `dry_run: true`, so the message is rendered and checked without being delivered.
 - `wt conditions close-all --key-prefix <p> [--resolution text]`: closes every open condition whose key starts with the prefix and prints how many closed (an empty prefix is refused).

@@ -42,11 +42,11 @@ func showPlan(ctx context.Context, name string, args []string, out io.Writer) (i
 	return ascode.Count(plan), nil
 }
 
-// printChanges writes one JSON object per change: {op, kind, name, fields}.
+// printChanges writes one JSON object per change: {op, kind, name, fields, paths} (paths: the changed field paths).
 func printChanges(out io.Writer, plan []ascode.Change) error {
 	enc := json.NewEncoder(out)
 	for _, ch := range plan {
-		if err := enc.Encode(map[string]any{"op": ch.Op, "kind": ch.Kind, "name": ch.Name, "fields": ch.Fields}); err != nil {
+		if err := enc.Encode(map[string]any{"op": ch.Op, "kind": ch.Kind, "name": ch.Name, "fields": ch.Fields, "paths": ascode.FieldPaths(ch), "owner": ch.Owner}); err != nil {
 			return err
 		}
 	}

@@ -104,6 +104,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	var k *ascode.Kind
 	var ref string
 	for _, c := range ascode.Kinds {
+		if k != nil && k.Path == c.Path {
+			continue // the first kind of a path owns it (ManagedRuleOverride rides on alert-rules)
+		}
 		if rel == c.Path {
 			k = c
 		} else if r, ok := strings.CutPrefix(rel, c.Path+"/"); ok && !strings.Contains(r, "/") {

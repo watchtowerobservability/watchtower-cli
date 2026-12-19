@@ -31,6 +31,7 @@ type Change struct {
 	Fields []string // "field: live -> wanted" lines for updates
 	// Checked: a dry run had the server validate this create (?dryRun=1).
 	Checked bool
+	Owner   string // A7: the live object's managed_by (sdk, watchtower:<feature>, config:<source>, ui, wtctl)
 
 	doc  *Doc
 	live Item
@@ -44,6 +45,9 @@ func (c Change) String() string {
 	s := fmt.Sprintf("%s %s/%s", sym, c.Kind, c.Name)
 	if c.Checked {
 		s += " (checked by the server)"
+	}
+	if c.Owner != "" {
+		s += " [owner " + c.Owner + "]"
 	}
 	for _, f := range c.Fields {
 		s += "\n    " + f
@@ -97,7 +101,7 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			key = ""
 		}
 		it, ok := live[k.Name][key]
-		ch := Change{Kind: k.Name, Name: d.Metadata.Name, doc: d, live: it}
+		ch := Change{Kind: k.Name, Name: d.Metadata.Name, doc: d, live: it, Owner: owner(it.Body)}
 		switch {
 		case k.NoList:
 			ch.Op = OpApply
@@ -114,12 +118,18 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			if k.Name == "Routing" {
 				ch.Fields = withRouteReceivers(ch.Fields, d.Spec)
 			}
+			if adoptable(ch.Owner) && c.ManagedBy != "" { // A7 adopt: config takes the fields it sets, nothing is recreated
+				ch.Fields = append(ch.Fields, "managed_by: "+ch.Owner+" -> "+c.ManagedBy+" (adopt)")
+			}
 			ch.Op = OpNoop
 			if len(ch.Fields) > 0 {
 				ch.Op = OpUpdate
 			}
 		}
 		out = append(out, ch)
+	}
+	if err := c.unresolved(docs, want); err != nil {
+		return nil, err
 	}
 	if err := c.checkSchemas(ctx, out); err != nil {
 		return nil, err
@@ -138,11 +148,11 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			sort.Strings(names)
 			for _, n := range names {
 				if !want[k.Name+"/"+n] && !referenced[k.Name+"/"+n] {
-					if !c.PruneUnmanaged && !managedByWtctl(items[n].Body) {
+					if !c.PruneUnmanaged && !c.owns(items[n].Body) { // A7: only this source's own objects
 						c.Unmanaged = append(c.Unmanaged, k.Name+"/"+n)
 						continue
 					}
-					out = append(out, Change{Op: OpDelete, Kind: k.Name, Name: n, live: items[n]})
+					out = append(out, Change{Op: OpDelete, Kind: k.Name, Name: n, live: items[n], Owner: owner(items[n].Body)})
 				}
 			}
 		}
@@ -162,6 +172,13 @@ func kindRank(name string) int {
 // Apply executes a plan. Secrets the API shows once (health token, generated webhook secret) go to
 // secrets. With dry set nothing is written. It returns the plan with RuleGroup steps resolved.
 func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.Writer) ([]Change, error) {
+	for _, ch := range plan { // A4: a missing secret stops the run before the first write
+		if ch.doc != nil && ch.Op != OpNoop && ch.Op != OpDelete {
+			if _, err := ExpandSecrets(ByKind(ch.Kind), ch.doc.Spec); err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", ch.Kind, ch.Name, err)
+			}
+		}
+	}
 	var j journal
 	res, err := c.apply(ctx, plan, dry, secrets, &j)
 	if err != nil && !dry {
@@ -433,16 +450,46 @@ func Project(spec, live map[string]any) map[string]any {
 	return out
 }
 
-// Summary renders a plan for humans, ending with a count line.
+// Summary renders a plan for humans: one block per kind in apply order (references first, E8),
+// headed by its counts (`Monitor +3 ~2 -0 =505`), then the apply order, then a count line.
 func Summary(plan []Change) string {
 	var sb strings.Builder
+	var order []string
+	byKind := map[string][]Change{}
 	for _, c := range plan {
-		if c.Op != OpNoop {
-			sb.WriteString(c.String() + "\n")
+		if _, seen := byKind[c.Kind]; !seen {
+			order = append(order, c.Kind)
 		}
+		byKind[c.Kind] = append(byKind[c.Kind], c)
+	}
+	sort.SliceStable(order, func(i, j int) bool { return kindRank(order[i]) < kindRank(order[j]) })
+	for _, kind := range order {
+		n := map[string]int{}
+		for _, c := range byKind[kind] {
+			n[c.Op]++
+		}
+		fmt.Fprintf(&sb, "%s +%d ~%d -%d =%d\n", kind, n[OpCreate], n[OpUpdate]+n[OpApply], n[OpDelete], n[OpNoop])
+		for _, c := range byKind[kind] {
+			if c.Op != OpNoop {
+				sb.WriteString("  " + strings.ReplaceAll(c.String(), "\n", "\n  ") + "\n")
+			}
+		}
+	}
+	if len(order) > 1 {
+		fmt.Fprintf(&sb, "apply order: %s\n", strings.Join(order, " -> "))
 	}
 	fmt.Fprintf(&sb, "%d change(s)\n", Count(plan))
 	return sb.String()
+}
+
+// FieldPaths are the field paths of an update's Fields lines ("interval_s: 60 -> 30" -> "interval_s").
+func FieldPaths(c Change) []string {
+	out := make([]string, 0, len(c.Fields))
+	for _, f := range c.Fields {
+		p, _, _ := strings.Cut(f, ":")
+		out = append(out, strings.TrimSpace(p))
+	}
+	return out
 }
 
 var routePrefix = regexp.MustCompile(`^(?:routes\[(\d+)\]\.?)+`)
@@ -478,16 +525,25 @@ func withRouteReceivers(fields []string, spec map[string]any) []string {
 	return out
 }
 
-// managedByWtctl reports whether a read DTO carries the marker `managed_by: wtctl` (or the
-// `managed-by` label). Kinds whose DTO has neither never qualify.
-func managedByWtctl(b map[string]any) bool {
-	if v, _ := b["managed_by"].(string); v == ManagedBy0 {
-		return true
+// owner is a read DTO's manager: `managed_by`, else the `managed-by` label; "" when it has neither.
+func owner(b map[string]any) string {
+	if v, _ := b["managed_by"].(string); v != "" {
+		return v
 	}
 	l, _ := b["labels"].(map[string]any)
 	v, _ := l[ManagedByKey].(string)
-	return v == ManagedBy0
+	return v
 }
 
-// ManagedBy0 is the manager name wtctl sends in X-WT-Managed-By.
+// owns reports whether the object is managed by this client's source (--prune deletes only those).
+func (c *Client) owns(b map[string]any) bool {
+	o := owner(b)
+	return o != "" && o == c.ManagedBy
+}
+
+// adoptable owners are the SDK's and Watchtower's own objects: an apply takes them over (A7);
+// another config source's objects are shown with their owner and left to it.
+func adoptable(o string) bool { return o == "sdk" || strings.HasPrefix(o, "watchtower:") }
+
+// ManagedBy0 is the manager name wtctl sends in X-WT-Managed-By without --source.
 const ManagedBy0 = "wtctl"

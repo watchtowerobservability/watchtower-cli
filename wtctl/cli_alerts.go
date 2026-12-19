@@ -22,6 +22,9 @@ func alertsMain(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "ls", "list":
 		state := fs.String("state", "", "firing, acknowledged, resolved ...")
+		sev := fs.String("severity", "", "severity")
+		svc := fs.String("service", "", "service")
+		recv := fs.String("receiver", "", "only alerts routed to this receiver id")
 		limit := fs.Int("limit", 100, "rows")
 		_, base, err := parseSub(fs, &o, args[1:], 0)
 		if err != nil {
@@ -29,6 +32,9 @@ func alertsMain(ctx context.Context, args []string, out io.Writer) error {
 		}
 		q := url.Values{}
 		setIf(q, "state", *state)
+		setIf(q, "severity", *sev)
+		setIf(q, "service", *svc)
+		setIf(q, "receiver_id", *recv)
 		rows, err := listPages(ctx, base+"/alerts?"+q.Encode(), o.key, *limit)
 		if err != nil {
 			return err
@@ -39,6 +45,16 @@ func alertsMain(ctx context.Context, args []string, out io.Writer) error {
 			}
 		}
 		return o.emit(out, rows, "id", "state", "severity", "alertname", "started_at")
+	case "rules":
+		_, base, err := parseSub(fs, &o, args[1:], 0)
+		if err != nil {
+			return err
+		}
+		rows, err := listPages(ctx, base+"/alert-rules", o.key, 10000)
+		if err != nil {
+			return err
+		}
+		return o.emit(out, rows, "id", "name", "enabled", "severity", "route_warnings")
 	case "test":
 		recv := fs.String("receiver", "", "receiver id; default the project's only receiver")
 		pos, base, err := parseSub(fs, &o, args[1:], 1)

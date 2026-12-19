@@ -74,6 +74,9 @@ func main() {
 		"shadow":         shadowMain,
 		"diff":           diffMain,
 		"export":         exportMain,
+		"fmt":            fmtMain,
+		"validate":       validateMain,
+		"schema":         schemaMain,
 		"completion":     completionMain,
 		"datasets":       datasetsMain,
 		"mcp":            mcpMain,
@@ -94,6 +97,7 @@ func main() {
 		"prompts":        promptsMain,
 		"manifest":       manifestMain,
 		"monitors":       monitorsMain,
+		"services":       servicesMain,
 		"mail-transport": mailTransportMain,
 		"self-monitor":   selfMonitorMain,
 		"internal":       internalMain,
@@ -122,6 +126,9 @@ func main() {
 		"issues":         issuesMain,
 		"conditions":     conditionsMain,
 		"alerts":         alertsMain,
+		"readiness":      readinessMain,
+		"agents":         agentsMain,
+		"hosts":          hostsMain,
 		"receivers":      receiversMain,
 		"checkins":       checkinsMain,
 		"keys":           keysMain,
@@ -225,6 +232,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "       wtctl config set log-level <glob> <level> --for 30m [--service s] | get | ls | unset <id>   (temporary SDK overrides)")
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(opsUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(keysUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+parityUsage[len("usage: "):])
 	fmt.Fprintln(w, "       wtctl dev [--addr 127.0.0.1:4318] [--signals logs,traces,metrics] [--json]   (local OTLP/HTTP sink, readable stream)")
 	fmt.Fprintln(w, "       (the binary also answers to `wt`; the token comes from --key, $WT_TOKEN, $WT_API_KEY, wtctl login or ~/.config/watchtower/token)")
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(datasetsUsage[len("usage: "):], "\n       ", "\n       "))
@@ -234,6 +242,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(instrumentUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(dashboardsUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(monitorsUsage[len("usage: "):], "\n       ", "\n       "))
+	fmt.Fprintln(w, "       "+servicesUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+mailTransportUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+kafkaUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+backupUsage[len("usage: "):])

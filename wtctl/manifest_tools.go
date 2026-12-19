@@ -1,0 +1,129 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
+)
+
+// validateMain is `wtctl validate`: everything plan checks before it talks to the API (sections,
+// kinds, defaults, generators, secret references, resolvers), with no API call.
+func validateMain(_ context.Context, args []string, out io.Writer) error {
+	var o asCodeOpts
+	fs := o.flags("validate")
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w\n%s", err, asCodeUsage)
+	}
+	if o.file == "" {
+		return errors.New("-f <dir|file> is required")
+	}
+	docs, err := loadDocs(o.file)
+	if err != nil {
+		return err
+	}
+	if docs, err = onlyKinds(docs, o.kinds); err != nil {
+		return err
+	}
+	if docs, err = ascode.Resolve(docs); err != nil {
+		return err
+	}
+	if _, err := checkLogFilters(docs); err != nil {
+		return err
+	}
+	n := map[string]int{}
+	for _, d := range docs {
+		n[d.Kind]++
+	}
+	kinds := make([]string, 0, len(n))
+	for k := range n {
+		kinds = append(kinds, fmt.Sprintf("%s %d", k, n[k]))
+	}
+	sort.Strings(kinds)
+	fmt.Fprintf(out, "%s: %d object(s) valid (%s)\n", o.file, len(docs), strings.Join(kinds, ", "))
+	return nil
+}
+
+// fmtMain is `wtctl fmt`: rewrite manifest files with a stable key order; --check only reports.
+func fmtMain(_ context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("fmt", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	file := fs.String("f", "watchtower.yaml", "manifest file")
+	check := fs.Bool("check", false, "exit 1 if the file is not formatted; write nothing")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w\nusage: wtctl fmt [-f watchtower.yaml] [--check]", err)
+	}
+	src, err := os.ReadFile(*file)
+	if err != nil {
+		return err
+	}
+	got, err := ascode.Fmt(src)
+	if err != nil {
+		return fmt.Errorf("%s: %w", *file, err)
+	}
+	if bytes.Equal(got, src) {
+		return nil
+	}
+	if *check {
+		fmt.Fprintf(out, "%s: not formatted\n", *file)
+		return exitCode(1)
+	}
+	fmt.Fprintf(out, "formatted %s\n", *file)
+	return os.WriteFile(*file, got, 0o644)
+}
+
+// schemaMain is `wtctl schema`: the JSON Schema of every manifest kind, derived from the API's
+// OpenAPI document (a file with --openapi, else $WT_API_URL/openapi.json).
+func schemaMain(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("schema", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
+	file := fs.String("openapi", "", "OpenAPI document to derive from (offline)")
+	kind := fs.String("kind", "", "print only this kind's spec schema")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w\nusage: wtctl schema [--openapi openapi.json] [--kind Monitor]", err)
+	}
+	var doc map[string]any
+	if *file != "" {
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return fmt.Errorf("%s: %w", *file, err)
+		}
+	} else {
+		key := os.Getenv("WT_API_KEY")
+		if key == "" {
+			key = "none" // openapi.json needs no key; New insists on one
+		}
+		c, err := ascode.New(*api, key, "schema", guardedClient(0))
+		if err != nil {
+			return err
+		}
+		if doc = c.OpenAPI(ctx); doc == nil {
+			return fmt.Errorf("%s/openapi.json: not available; pass --openapi <file>", *api)
+		}
+	}
+	s := ascode.KindSchemas(doc)
+	var v any = s
+	if *kind != "" {
+		k := ascode.ByKind(ascode.PartKind(*kind))
+		if k == nil {
+			return fmt.Errorf("unknown kind %q (known: %s)", *kind, strings.Join(ascode.KindNames(), ", "))
+		}
+		v = s["$defs"].(map[string]any)[k.Name]
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}

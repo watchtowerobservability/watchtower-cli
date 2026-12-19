@@ -16,6 +16,7 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 	var o asCodeOpts
 	fs := o.flags("export")
 	fs.StringVar(&o.outDir, "out", "", "write one YAML file per resource into this directory")
+	asFile := fs.String("as-file", "", "write one watchtower.yaml (sections per kind, common values factored into defaults:) to this path")
 	c, err := o.client(fs, args)
 	if err != nil {
 		return err
@@ -27,6 +28,17 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 	docs, err := c.Export(ctx, kinds)
 	if err != nil {
 		return err
+	}
+	if *asFile != "" {
+		b, err := ascode.MarshalFile(docs)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*asFile, b, 0o644); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "exported %d resource(s) to %s\n", len(docs), *asFile)
+		return nil
 	}
 	if o.outDir == "" {
 		b, err := ascode.Marshal(docs)

@@ -25,18 +25,36 @@ func ManagedBy(repo, path string) string { return "manifest:" + repo + "@" + pat
 // errors (a typo must not silently drop a section); every doc is labelled managed-by.
 func ParseManifest(src []byte, repo, path string) (*Manifest, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(src))
-	dec.KnownFields(true)
 	for {
-		var d Doc
-		if err := dec.Decode(&d); errors.Is(err, io.EOF) {
+		var n yaml.Node
+		if err := dec.Decode(&n); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, fmt.Errorf("manifest: %w", err)
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		var top map[string]any
+		if n.Decode(&top) != nil || top["kind"] == nil {
+			continue // a single-file bundle of sections: ParseDocs checks its section names
+		}
+		for k := range top {
+			if Ignored(k) {
+				delete(top, k)
+			}
+		}
+		b, err := yaml.Marshal(top)
+		if err != nil {
+			return nil, err
+		}
+		strict := yaml.NewDecoder(bytes.NewReader(b))
+		strict.KnownFields(true)
+		var d Doc
+		if err := strict.Decode(&d); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
 	docs, err := ParseDocs(src)
 	if err != nil {
-		return nil, fmt.Errorf("manifest: %w", err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for i := range docs {
 		if docs[i].Metadata.Labels == nil {

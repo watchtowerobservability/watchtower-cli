@@ -26,6 +26,8 @@ type Doc struct {
 }
 
 // Metadata names the resource.
+// Hook for owners (agent B, managed_by/prune): put the owner on Labels["managed-by"] (ManagedByKey),
+// never a new top-level field, so every format and the server path carry it unchanged.
 type Metadata struct {
 	Name   string            `yaml:"name" json:"name"`
 	Labels map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
@@ -63,6 +65,22 @@ func LoadDocs(path string) ([]Doc, error) {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		docs = append(docs, got...)
+	}
+	return docs, nil
+}
+
+// Resolvers run over the loaded manifests before Plan diffs them (wtctl plan/apply/diff/validate).
+// Hook point: reference and secretRef resolution (agent B) appends a func here; each returns the
+// docs to plan or an error naming the object.
+var Resolvers []func([]Doc) ([]Doc, error)
+
+// Resolve runs every Resolver in order.
+func Resolve(docs []Doc) ([]Doc, error) {
+	var err error
+	for _, r := range Resolvers {
+		if docs, err = r(docs); err != nil {
+			return nil, err
+		}
 	}
 	return docs, nil
 }
@@ -119,6 +137,11 @@ func validateDoc(d *Doc, seen map[string]bool) error {
 	} else {
 		seen[id] = true
 	}
+	for key := range d.Spec {
+		if Ignored(key) { // E7: $schema, $comment, x-owner are the author's, never the API's
+			delete(d.Spec, key)
+		}
+	}
 	spec, err := normalize(d.Spec)
 	if err != nil {
 		return fmt.Errorf("%s/%s: %w", d.Kind, d.Metadata.Name, err)
@@ -151,6 +174,12 @@ func secretValues(k *Kind, spec map[string]any, f func(field string, v any, set 
 		switch v := spec[field].(type) {
 		case nil:
 		case map[string]any:
+			if _, ok := v["secretRef"]; ok && len(v) == 1 { // the field itself is one secretRef
+				if err := f(field, v, func(s string) { spec[field] = s }); err != nil {
+					return err
+				}
+				continue
+			}
 			for sub, x := range v {
 				if err := f(field+"."+sub, x, func(s string) { v[sub] = s }); err != nil {
 					return err
@@ -165,13 +194,33 @@ func secretValues(k *Kind, spec map[string]any, f func(field string, v any, set 
 	return nil
 }
 
-// checkSecretRefs rejects a secret field that holds anything but a ${ENV} reference.
+// secretRef reads a secret field's reference (A4): `${NAME}` or `{secretRef: env:NAME}` give the
+// environment variable; `{secretRef: store:<SecretStore>/<key>}` the wt+secret:// reference the
+// server resolves. Anything else (a literal) is rejected.
+func secretRef(field string, v any) (env, store string, err error) {
+	if s, ok := v.(string); ok {
+		if m := envRef.FindStringSubmatch(s); m != nil {
+			return m[1], "", nil
+		}
+	}
+	m, _ := v.(map[string]any)
+	ref, _ := m["secretRef"].(string)
+	if e, ok := strings.CutPrefix(ref, "env:"); ok && envName0.MatchString(e) {
+		return e, "", nil
+	}
+	if st, ok := strings.CutPrefix(ref, "store:"); ok && strings.Contains(st, "/") {
+		return "", "wt+secret://" + st, nil
+	}
+	return "", "", fmt.Errorf("secret field %s must be a ${ENV} or secretRef (env:NAME, store:<SecretStore>/<key>), never a literal value", field)
+}
+
+var envName0 = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// checkSecretRefs rejects a secret field that holds anything but a secret reference.
 func checkSecretRefs(k *Kind, spec map[string]any) error {
 	return secretValues(k, spec, func(field string, v any, _ func(string)) error {
-		if s, ok := v.(string); !ok || !envRef.MatchString(s) {
-			return fmt.Errorf("secret field %s must be a ${ENV} reference, never a literal value", field)
-		}
-		return nil
+		_, _, err := secretRef(field, v)
+		return err
 	})
 }
 
@@ -185,14 +234,14 @@ func ExpandSecrets(k *Kind, spec map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	err = secretValues(k, out, func(field string, v any, set func(string)) error {
-		s, _ := v.(string)
-		m := envRef.FindStringSubmatch(s)
-		if m == nil {
-			return fmt.Errorf("secret field %s must be a ${ENV} reference, never a literal value", field)
+		env, store, err := secretRef(field, v)
+		if err != nil || store != "" {
+			set(store)
+			return err
 		}
-		val, ok := LookupEnv(m[1])
+		val, ok := LookupEnv(env)
 		if !ok || val == "" {
-			return fmt.Errorf("secret field %s: environment variable %s is not set", field, m[1])
+			return fmt.Errorf("secret field %s: secret not provided (environment variable %s is not set)", field, env)
 		}
 		set(val)
 		return nil

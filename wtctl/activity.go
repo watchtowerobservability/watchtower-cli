@@ -51,6 +51,10 @@ func activityMain(ctx context.Context, args []string, out io.Writer) error {
 		return activityMonitorMain(ctx, args[1:], out)
 	case "witness":
 		return activityWitnessMain(ctx, args[1:], out)
+	case "events":
+		return activityEventsMain(ctx, args[1:], out)
+	case "stats":
+		return activityStatsMain(ctx, args[1:], out)
 	}
 	return errors.New(activityUsage)
 }

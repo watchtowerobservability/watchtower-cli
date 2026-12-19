@@ -14,7 +14,7 @@ import (
 const keysUsage = `usage: wtctl keys ls
        wtctl keys create <name> --scope ingest:logs,ingest:traces [--env production] [--write-env <file>] [--env-var WT_INGEST_KEY]
        wtctl keys rotate <name|id> --write-env <file> [--env-var WT_INGEST_KEY]
-       wtctl erase user --value <id> [--key user.id] [--signals logs,traces,errors] [--reason text] [--preview]
+       wtctl erase user --value <id> [--subject-key user.id] [--signals logs,traces,errors] [--reason text] [--preview]
        (keys are the project's credentials, always bound to --project; the secret goes only to --write-env, 0600)`
 
 // keysMain is `wtctl keys`: the project's credentials. A new secret is written to --write-env and
@@ -121,12 +121,15 @@ func saveSecret(out io.Writer, asJSON bool, v map[string]any, file, name string)
 
 // eraseMain is `wtctl erase user`: a GDPR erasure through POST /deletions (--preview only counts).
 func eraseMain(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "activity-subject" {
+		return eraseActivitySubject(ctx, args[1:], out)
+	}
 	if len(args) == 0 || args[0] != "user" {
 		return errors.New(keysUsage)
 	}
 	var o apiOpts
 	fs := newAPIFlags("erase user", &o)
-	key := fs.String("key", "user.id", "attribute holding the user id")
+	key := fs.String("subject-key", "user.id", "attribute holding the user id") // --key is the API token
 	value := fs.String("value", "", "the user's id (required)")
 	signals := fs.String("signals", "logs,traces,errors", "any of logs,traces,errors,rum,replay,profiles")
 	reason := fs.String("reason", "user erasure request (wtctl)", "recorded on the request")

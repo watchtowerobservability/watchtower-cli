@@ -48,3 +48,14 @@ func TestStatusPageManifestKind(t *testing.T) {
 		t.Fatalf("%v %v %q", err, pages, b)
 	}
 }
+
+func TestStatusPageSectionUsesExistingReceiver(t *testing.T) {
+	_, pages, err := splitStatusPages([]byte("statusPage:\n  name: p\n  receiver: forumulate-hook\n  components: [{name: Website, monitor: m, group: Web}]\n"))
+	if err != nil || len(pages) != 1 || pages[0].Receiver != "forumulate-hook" || pages[0].Components[0].Group != "Web" {
+		t.Fatalf("%v %+v", err, pages)
+	}
+	docs, err := expandStatusPages(nil, pages)
+	if err != nil || len(docs) != 1 || docs[0].Kind != "Routing" || docs[0].Spec["receiver"] != "forumulate-hook" {
+		t.Fatalf("%v %+v", err, docs)
+	}
+}

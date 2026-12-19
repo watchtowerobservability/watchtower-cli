@@ -18,13 +18,17 @@ const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [-f wat
 	"       wtctl apply -f <dir|file> --project <id> (or --org <id> for org-only manifests) [--kinds Monitor,AlertRule] [--dry-run] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
 	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--part alerts,catalog] [--prune] [--json]\n" +
 	"       wtctl status [-f watchtower.json] [--part alerts,catalog] [--json]   (what apply would change; exit 0, nothing written)\n" +
-	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir>]"
+	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml]\n" +
+	"       wtctl validate [-f <dir|file>] [--kinds ...]   (offline: parse, defaults, generators, kinds)\n" +
+	"       wtctl fmt [-f <file>] [--check]   (stable key order, in place)\n" +
+	"       wtctl schema [--openapi apps/web/openapi.json] [--kind Monitor]   (JSON Schema of the manifest kinds)"
 
 // secretOut receives secrets the API shows once; a variable so tests can capture it.
 var secretOut io.Writer = os.Stderr
 
 type asCodeOpts struct {
 	api, key, project, org, file, kinds, outDir string
+	source                                      string
 	dryRun, prune, pruneUnmanaged, json         bool
 }
 
@@ -42,10 +46,11 @@ func (o *asCodeOpts) flags(name string) *flag.FlagSet {
 	}
 	fs.StringVar(&o.file, "f", dflt, "manifest file or directory, or a watchtower.yaml/.json bundle (default ./watchtower.yaml, else ./watchtower.json)")
 	fs.StringVar(&o.kinds, "kinds", "", "comma-separated kinds: apply, plan and diff read only these from -f (a key with only monitors:write can apply the monitors of a full export); export writes only these")
-	fs.StringVar(&o.kinds, "part", "", "alias of --kinds that also takes bundle sections: alerts, catalog, monitors, slos, receivers, ...")
+	fs.StringVar(&o.kinds, "part", "", "alias of --kinds: kind or section names (Monitor, monitors, alertRules, alert_rules, alerts, catalog, ...)")
 	fs.BoolVar(&o.json, "json", false, "print the changes as JSON lines {op, kind, name, fields}")
 	fs.BoolVar(&o.prune, "prune", false, "also delete live resources of the manifests' kinds that no manifest names")
 	fs.BoolVar(&o.pruneUnmanaged, "prune-unmanaged", false, "with --prune, also delete resources not marked managed-by wtctl (made in the console)")
+	fs.StringVar(&o.source, "source", "", "config source name: objects are stamped managed_by config:<source> and --prune deletes only that source's objects (default: wtctl)")
 	return fs
 }
 
@@ -60,7 +65,11 @@ func (o *asCodeOpts) client(fs *flag.FlagSet, args []string) (*ascode.Client, er
 	if o.project == "" && orgOnly(o.file) { // provisioning: no project exists yet
 		return ascode.NewOrgFromKey(context.Background(), o.api, o.key, o.org, guardedClient(0))
 	}
-	return ascode.New(o.api, o.key, o.project, guardedClient(0))
+	c, err := ascode.New(o.api, o.key, o.project, guardedClient(0))
+	if err == nil && o.source != "" {
+		c.ManagedBy = "config:" + o.source // A7
+	}
+	return c, err
 }
 
 // accountOnly reports whether the manifests at file are non-empty and all account-level (Organization).
@@ -123,6 +132,9 @@ func (o *asCodeOpts) plan(ctx context.Context, c *ascode.Client) ([]ascode.Chang
 		return nil, err
 	}
 	if docs, err = onlyKinds(docs, o.kinds); err != nil {
+		return nil, err
+	}
+	if docs, err = ascode.Resolve(docs); err != nil { // hook: references/secretRef resolvers (ascode.Resolvers)
 		return nil, err
 	}
 	warns, err := checkLogFilters(docs)

@@ -52,7 +52,16 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 		}
 		sort.Strings(order)
 		for _, n := range order {
+			if k.Name == "AlertRule" && managedKey(items[n].Body) != "" {
+				continue // Watchtower makes it in every project; a ManagedRuleOverride carries any change
+			}
 			d := ExportDoc(k, n, items[n].Body)
+			if k.Name == "ManagedRuleOverride" {
+				if items[n].Body["enabled"] != false {
+					continue // shortcut: only a disabled managed rule exports; tuned thresholds are not diffed against the default rule
+				}
+				d.Spec = map[string]any{"enabled": false}
+			}
 			if k.DropNull && len(d.Spec) == 0 {
 				continue // nothing set
 			}
@@ -95,7 +104,7 @@ func ExportDoc(k *Kind, name string, body map[string]any) Doc {
 		switch v := spec[f].(type) {
 		case map[string]any:
 			for sub := range v {
-				v[sub] = envName(k, name, f+"_"+sub)
+				v[sub] = envName(k, name, sub) // A4: WT_RECEIVER_<NAME>_URL
 			}
 		default:
 			if _, ok := body[f]; ok || k.CreateOnly {
@@ -108,8 +117,9 @@ func ExportDoc(k *Kind, name string, body map[string]any) Doc {
 
 var nonEnv = regexp.MustCompile(`[^A-Z0-9]+`)
 
-func envName(k *Kind, name, field string) string {
-	return "${WT_" + strings.Trim(nonEnv.ReplaceAllString(strings.ToUpper(k.Name+"_"+name+"_"+field), "_"), "_") + "}"
+// envName is the secretRef placeholder an export writes for a secret field (A4).
+func envName(k *Kind, name, field string) map[string]any {
+	return map[string]any{"secretRef": "env:WT_" + strings.Trim(nonEnv.ReplaceAllString(strings.ToUpper(k.Name+"_"+name+"_"+field), "_"), "_")}
 }
 
 // Marshal renders manifests as a multi-document YAML stream.
@@ -171,5 +181,19 @@ func (c *Client) nameRefs(ctx context.Context, k *Kind, spec map[string]any, cac
 			}
 		}
 	}
+	namedIDs(spec, func(kind, id string) string {
+		if cache[kind] == nil {
+			items, err := c.List(ctx, ByKind(kind))
+			if err != nil {
+				cache[kind] = map[string]string{} // shortcut: a kind the key cannot list keeps its ids, export still succeeds
+				return ""
+			}
+			cache[kind] = map[string]string{}
+			for n, it := range items {
+				cache[kind][it.Ref] = n
+			}
+		}
+		return cache[kind][id]
+	})
 	return nil
 }

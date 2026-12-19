@@ -105,11 +105,7 @@ spec: {env: nowhere, kind: http}
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := c.Plan(ctx, docs, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Apply(ctx, plan, false, nil); err == nil || !strings.Contains(err.Error(), `no Environment named "nowhere"`) {
+	if _, err := c.Plan(ctx, docs, false); err == nil || !strings.Contains(err.Error(), "Monitor/readyz -> Environment/nowhere") { // A3: plan stops first
 		t.Fatalf("err = %v", err)
 	}
 	if srv.Writes() != 0 {
