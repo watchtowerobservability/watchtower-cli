@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.3 (2026-12-19)
+
+- `export` no longer writes `owner: null` on escalation policies and schedules. The server fills the owner with the caller, so applying the export into a new project planned as one change forever.
+
 ## 0.13.2 (2026-12-19)
 
 - `export` no longer writes the `slo_burn` rules an SLO owns (applying them failed with "slo_burn rules are managed by their SLO"); the `Slo` re-creates them. Burn alerts you added yourself are still exported.

@@ -109,8 +109,8 @@ var Kinds = []*Kind{
 		Refs: []Ref{{From: "rules[].contact_method", To: "rules[].contact_method_id", Kind: "ContactMethod"}}},
 	{Name: "Template", Path: "templates", Update: "PATCH"},
 	// Policies and schedules come first: an escalation_policy receiver names its policy (`config.policy`).
-	{Name: "Schedule", Path: "oncall/schedules"},
-	{Name: "EscalationPolicy", Path: "escalation-policies"},
+	{Name: "Schedule", Path: "oncall/schedules", DropNull: true},            // a null owner is the server's to fill (the caller)
+	{Name: "EscalationPolicy", Path: "escalation-policies", DropNull: true}, // same: `owner: null` would plan as a change forever
 	{Name: "Receiver", Path: "receivers", SecretFields: []string{"secrets"}, ExportOmit: []string{"last_delivery"},
 		Refs: []Ref{{From: "config.policy", To: "config.policy_id", Kind: "EscalationPolicy"}}},
 	{Name: "TimeInterval", Path: "time-intervals", UpdateOmit: []string{"name"}},
