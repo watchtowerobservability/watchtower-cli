@@ -72,7 +72,7 @@ func TestManifestParsesAllKinds(t *testing.T) {
 			t.Fatalf("kind %s missing", k)
 		}
 	}
-	want := "manifest:o/r@watchtower.yaml"
+	want := "config:o/r@watchtower.yaml"
 	for _, d := range m.Docs {
 		if d.Metadata.Labels[ascode.ManagedByKey] != want {
 			t.Fatalf("%s/%s label = %v", d.Kind, d.Metadata.Name, d.Metadata.Labels)

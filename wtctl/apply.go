@@ -14,8 +14,8 @@ import (
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
 
-const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [-f watchtower.yaml] [--kinds Monitor,AlertRule] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
-	"       wtctl apply -f <dir|file> --project <id> (or --org <id> for org-only manifests) [--kinds Monitor,AlertRule] [--dry-run] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
+const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--verify] [-f watchtower.yaml] [--kinds Monitor,AlertRule] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
+	"       wtctl apply -f <dir|file> --project <id> (or --org <id> for org-only manifests) [--kinds Monitor,AlertRule] [--dry-run] [--verify] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
 	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--part alerts,catalog] [--prune] [--json]\n" +
 	"       wtctl status [-f watchtower.json] [--part alerts,catalog] [--json]   (what apply would change; exit 0, nothing written)\n" +
 	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml]\n" +
@@ -29,7 +29,7 @@ var secretOut io.Writer = os.Stderr
 type asCodeOpts struct {
 	api, key, project, org, file, kinds, outDir string
 	source                                      string
-	dryRun, prune, pruneUnmanaged, json         bool
+	dryRun, prune, pruneUnmanaged, json, verify bool
 }
 
 func (o *asCodeOpts) flags(name string) *flag.FlagSet {
@@ -50,6 +50,7 @@ func (o *asCodeOpts) flags(name string) *flag.FlagSet {
 	fs.BoolVar(&o.json, "json", false, "print the changes as JSON lines {op, kind, name, fields}")
 	fs.BoolVar(&o.prune, "prune", false, "also delete live resources of the manifests' kinds that no manifest names")
 	fs.BoolVar(&o.pruneUnmanaged, "prune-unmanaged", false, "with --prune, also delete resources not marked managed-by wtctl (made in the console)")
+	fs.BoolVar(&o.verify, "verify", false, "run the declared checks: IssueSettings assert.scrubPreview and AlertRule backtest before writing; after apply also a dry-run test of changed receivers and a read-back that fails on leftover drift")
 	fs.StringVar(&o.source, "source", "", "config source name: objects are stamped managed_by config:<source> and --prune deletes only that source's objects (default: wtctl)")
 	return fs
 }
@@ -58,6 +59,9 @@ func (o *asCodeOpts) client(fs *flag.FlagSet, args []string) (*ascode.Client, er
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
 		return nil, fmt.Errorf("%w\n%s", err, asCodeUsage)
+	}
+	if err := o.defaults(); err != nil {
+		return nil, err
 	}
 	if o.project == "" && o.org == "" && accountOnly(o.file) { // creating orgs: the account has none yet
 		return ascode.NewAccount(o.api, o.key, guardedClient(0))
@@ -127,7 +131,7 @@ func (o *asCodeOpts) plan(ctx context.Context, c *ascode.Client) ([]ascode.Chang
 	if o.file == "" {
 		return nil, errors.New("-f <dir|file> is required")
 	}
-	docs, err := loadDocs(o.file)
+	docs, err := ascode.LoadDocs(o.file)
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +182,9 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 	if err != nil {
 		return err
 	}
+	if err := o.verifyBefore(ctx, c, plan); err != nil {
+		return err
+	}
 	done, err := c.Apply(ctx, plan, o.dryRun, secretOut)
 	if o.json {
 		if e := printChanges(out, done); e != nil {
@@ -198,5 +205,53 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		verb = "would apply"
 	}
 	fmt.Fprintf(out, "%s %d change(s)\n", verb, ascode.Count(done))
+	if !o.verify || o.dryRun {
+		return nil
+	}
+	probs := c.VerifyReceivers(ctx, done)
+	again, err := o.plan(ctx, c)
+	if err != nil {
+		return fmt.Errorf("--verify read-back: %w", err)
+	}
+	if probs = append(probs, ascode.ReadBack(again)...); len(probs) > 0 {
+		return fmt.Errorf("--verify failed after apply:\n  %s", strings.Join(probs, "\n  "))
+	}
+	fmt.Fprintln(out, "verified: receivers tested (dry run), read-back shows no drift")
+	return nil
+}
+
+// verifyBefore runs the checks declared in the manifests (--verify) before anything is written.
+func (o *asCodeOpts) verifyBefore(ctx context.Context, c *ascode.Client, plan []ascode.Change) error {
+	if !o.verify {
+		return nil
+	}
+	if probs := c.VerifyBefore(ctx, plan); len(probs) > 0 {
+		return fmt.Errorf("--verify failed (nothing was written):\n  %s", strings.Join(probs, "\n  "))
+	}
+	return nil
+}
+
+// defaultAPI is the hosted API, used when neither a flag, $WT_API_URL, .watchtower.json nor the login names one (E4).
+const defaultAPI = "https://watchtowerops.net"
+
+// defaults fills what the flags left empty like `deploy` does: $WT_TOKEN for the key, then the
+// project (and API URL) from the nearest .watchtower.json, then the hosted API.
+func (o *asCodeOpts) defaults() error {
+	if o.key == "" {
+		o.key = os.Getenv("WT_TOKEN")
+	}
+	pf, _, err := findProjectFile(".")
+	if err != nil {
+		return err
+	}
+	if o.project == "" && o.org == "" {
+		o.project = pf.Project
+	}
+	if o.api == "" {
+		o.api = pf.API
+	}
+	if o.api == "" {
+		o.api = defaultAPI
+	}
 	return nil
 }

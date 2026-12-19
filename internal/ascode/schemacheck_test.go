@@ -128,3 +128,26 @@ func TestExportDropsFieldsTheCreateBodyRefuses(t *testing.T) {
 		t.Errorf("accepted field dropped: %v", docs[0].Spec)
 	}
 }
+
+func TestValidateDocsOffline(t *testing.T) {
+	kinds := map[string]any{
+		"$defs": map[string]any{"Slo": map[string]any{"allOf": []any{
+			map[string]any{"$ref": "#/components/schemas/SloSpec"},
+			map[string]any{"properties": map[string]any{"extra": map[string]any{"type": "boolean"}}},
+		}}},
+		"components": map[string]any{"schemas": map[string]any{"SloSpec": map[string]any{
+			"type": "object", "additionalProperties": false, "required": []any{"name", "target"},
+			"properties": map[string]any{"name": map[string]any{"type": "string"}, "target": map[string]any{"type": "number"}},
+		}}},
+	}
+	doc := func(spec map[string]any) []ascode.Doc {
+		return []ascode.Doc{{APIVersion: ascode.APIVersion, Kind: "Slo", Metadata: ascode.Metadata{Name: "s"}, Spec: spec}}
+	}
+	if err := ascode.ValidateDocs(kinds, doc(map[string]any{"target": 99.9, "extra": true})); err != nil {
+		t.Fatalf("a valid object (fields of both allOf branches) failed: %v", err)
+	}
+	err := ascode.ValidateDocs(kinds, doc(map[string]any{"targte": 99.9}))
+	if err == nil || !strings.Contains(err.Error(), "Slo/s: targte: unknown field") || !strings.Contains(err.Error(), "target: required") {
+		t.Fatalf("typo not reported: %v", err)
+	}
+}

@@ -23,36 +23,70 @@ func (c *Client) checkSchemas(ctx context.Context, out []Change) error {
 		if k.ops != nil {
 			continue
 		}
-		spec, err := c.resolveRefs(k, localSpec(k, ch.doc.Spec), false)
-		if err != nil {
-			continue // Plan reports reference errors itself
-		}
-		body := withName(k, ch.Name, spec)
-		if ch.Op == OpUpdate && !k.Singleton {
-			for _, f := range k.UpdateOmit {
-				delete(body, f)
-			}
-		}
 		method, tmpl := route(k, ch.Op)
 		schema := c.requestSchema(ctx, method, tmpl)
 		if schema == nil {
 			continue
 		}
-		var norm any // what the API sees: JSON, not Go ints
-		if b, err := json.Marshal(body); err == nil {
-			_ = json.Unmarshal(b, &norm)
-		}
-		skip := map[string]bool{} // a reference to a resource created in this run has no id yet
-		for _, r := range k.Refs {
-			skip[r.to()[strings.LastIndex(r.to(), ".")+1:]] = true
-		}
-		v := schemaCheck{doc: c.openapi, skip: skip}
-		for _, p := range v.check(schema, norm, "", 0) {
-			problems = append(problems, fmt.Sprintf("%s/%s: %s", ch.Kind, ch.Name, p))
-		}
+		problems = append(problems, c.bodyProblems(k, ch.Name, ch.doc.Spec, ch.Op == OpUpdate, schema, c.openapi)...)
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("the API schema rejects the manifests (nothing was written):\n  %s", strings.Join(problems, "\n  "))
+	}
+	return nil
+}
+
+// bodyProblems checks the body a create (or update) of the object would send against schema;
+// doc resolves its `$ref`s. References to other objects are taken out unresolved (their ids may
+// not exist yet), and the fields they fill are not required.
+func (c *Client) bodyProblems(k *Kind, name string, docSpec map[string]any, update bool, schema, doc map[string]any) []string {
+	spec, err := c.resolveRefs(k, localSpec(k, docSpec), false)
+	if err != nil {
+		return nil // Plan reports reference errors itself
+	}
+	body := withName(k, name, spec)
+	if _, ok := body["fromTemplate"]; ok {
+		return nil // the template fills the required fields on the server
+	}
+	for _, f := range k.Extras {
+		delete(body, f)
+	}
+	if update && !k.Singleton {
+		for _, f := range k.UpdateOmit {
+			delete(body, f)
+		}
+	}
+	var norm any // what the API sees: JSON, not Go ints
+	if b, err := json.Marshal(body); err == nil {
+		_ = json.Unmarshal(b, &norm)
+	}
+	skip := map[string]bool{} // a reference to a resource created in this run has no id yet
+	for _, r := range k.Refs {
+		skip[r.to()[strings.LastIndex(r.to(), ".")+1:]] = true
+	}
+	var out []string
+	for _, p := range (schemaCheck{doc: doc, skip: skip}).check(schema, norm, "", 0) {
+		out = append(out, fmt.Sprintf("%s/%s: %s", k.Name, name, p))
+	}
+	return out
+}
+
+// ValidateDocs checks every object's fields against its kind's schema in kinds (the document
+// KindSchemas makes, shipped with the CLI), with no API call: `wtctl validate` offline.
+func ValidateDocs(kinds map[string]any, docs []Doc) error {
+	defs, _ := kinds["$defs"].(map[string]any)
+	c := &Client{}
+	var problems []string
+	for _, d := range docs {
+		k := ByKind(d.Kind)
+		schema, _ := defs[d.Kind].(map[string]any)
+		if k == nil || k.ops != nil || schema == nil {
+			continue
+		}
+		problems = append(problems, c.bodyProblems(k, d.Metadata.Name, d.Spec, false, schema, kinds)...)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the schema rejects the manifests:\n  %s", strings.Join(problems, "\n  "))
 	}
 	return nil
 }
@@ -198,13 +232,8 @@ func (v schemaCheck) check(schema map[string]any, val any, path string, depth in
 		return nil
 	}
 	if ref, _ := schema["$ref"].(string); ref != "" {
-		var cur any = v.doc
-		for _, seg := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
-			m, _ := cur.(map[string]any)
-			cur = m[seg]
-		}
-		s, ok := cur.(map[string]any)
-		if !ok {
+		s := v.resolve(ref)
+		if s == nil {
 			return nil
 		}
 		return v.check(s, val, path, depth+1)
@@ -219,9 +248,9 @@ func (v schemaCheck) check(schema map[string]any, val any, path string, depth in
 	// shortcut: oneOf/anyOf are not checked, because the published schema can lag the server (a `domain` monitor's
 	// config matches no variant); check them once every variant is generated from the server's types.
 	if all, _ := schema["allOf"].([]any); len(all) > 0 {
-		for _, b := range all {
+		for i, b := range all {
 			bm, _ := b.(map[string]any)
-			out = append(out, v.check(bm, val, path, depth+1)...)
+			out = append(out, v.check(bm, v.withoutOthers(all, i, val), path, depth+1)...)
 		}
 	}
 	if val == nil {
@@ -273,6 +302,44 @@ func (v schemaCheck) check(schema map[string]any, val any, path string, depth in
 		}
 	}
 	return out
+}
+
+// withoutOthers is val without the fields another allOf branch than i declares, so a closed
+// branch (`additionalProperties: false`) does not call the other branches' fields unknown.
+func (v schemaCheck) withoutOthers(all []any, i int, val any) any {
+	m, ok := val.(map[string]any)
+	if !ok {
+		return val
+	}
+	out := make(map[string]any, len(m))
+	for f, x := range m {
+		out[f] = x
+	}
+	for j, b := range all {
+		if j == i {
+			continue
+		}
+		bm, _ := b.(map[string]any)
+		if ref, _ := bm["$ref"].(string); ref != "" {
+			bm = v.resolve(ref)
+		}
+		props, _ := bm["properties"].(map[string]any)
+		for f := range props {
+			delete(out, f)
+		}
+	}
+	return out
+}
+
+// resolve follows a local `$ref` (`#/components/schemas/X`) in the document; nil when absent.
+func (v schemaCheck) resolve(ref string) map[string]any {
+	var cur any = v.doc
+	for _, seg := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+		m, _ := cur.(map[string]any)
+		cur = m[seg]
+	}
+	s, _ := cur.(map[string]any)
+	return s
 }
 
 func joinPath(path, f string) string {

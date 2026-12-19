@@ -140,6 +140,7 @@ func runDiagnostics(ctx context.Context, out io.Writer, asJSON bool, failOn stri
 	if asJSON {
 		d.out = io.Discard
 	}
+	d.wtExeCheck()
 	if diagRuntime {
 		d.runtimeChecks(ctx)
 	}

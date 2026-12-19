@@ -1,21 +1,15 @@
-package main
+package ascode
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
-
-	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
 
 // statusPage is `kind: StatusPage` (or an item of a bundle's `status_pages:`). It desugars into a
@@ -35,47 +29,6 @@ type statusPage struct {
 		Label   string `yaml:"label"` // older spelling of name
 		Group   string `yaml:"group"` // informational: the page groups components itself
 	} `yaml:"components"`
-}
-
-var nonEnv = regexp.MustCompile(`[^A-Z0-9]+`)
-
-// loadDocs is ascode.LoadDocs that also understands StatusPage.
-func loadDocs(path string) ([]ascode.Doc, error) {
-	files := []string{path}
-	if st, err := os.Stat(path); err != nil {
-		return nil, err
-	} else if st.IsDir() {
-		files = nil
-		err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && slices.Contains([]string{".yaml", ".yml", ".json"}, filepath.Ext(p)) {
-				files = append(files, p)
-			}
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-		sort.Strings(files)
-	}
-	var docs []ascode.Doc
-	var pages []statusPage
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		b, ps, err := splitStatusPages(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		pages = append(pages, ps...)
-		got, err := ascode.ParseDocs(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		docs = append(docs, got...)
-	}
-	return expandStatusPages(docs, pages)
 }
 
 // splitStatusPages takes the StatusPage documents and `status_pages` sections out of a YAML stream.
@@ -145,7 +98,7 @@ func splitStatusPages(src []byte) ([]byte, []statusPage, error) {
 
 // expandStatusPages turns each page into a Receiver and routes (continue: true, so the page sees
 // alerts without taking them from the rest of the tree), merged ahead of any Routing doc.
-func expandStatusPages(docs []ascode.Doc, pages []statusPage) ([]ascode.Doc, error) {
+func expandStatusPages(docs []Doc, pages []statusPage) ([]Doc, error) {
 	var routes []any
 	var recv []map[string]any
 	root := ""
@@ -169,7 +122,7 @@ func expandStatusPages(docs []ascode.Doc, pages []statusPage) ([]ascode.Doc, err
 		if p.Receiver != "" {
 			name = p.Receiver
 		} else {
-			recv = append(recv, map[string]any{"apiVersion": ascode.APIVersion, "kind": "Receiver", "metadata": map[string]any{"name": name},
+			recv = append(recv, map[string]any{"apiVersion": APIVersion, "kind": "Receiver", "metadata": map[string]any{"name": name},
 				"spec": map[string]any{"kind": "status_page", "secrets": map[string]any{
 					"provider": "${" + env + "_PROVIDER}", "url": ref(p.URL, "_URL"), "secret": ref(p.Secret, "_SECRET")}}})
 		}
@@ -198,7 +151,7 @@ func expandStatusPages(docs []ascode.Doc, pages []statusPage) ([]ascode.Doc, err
 		if err := enc.Close(); err != nil {
 			return nil, err
 		}
-		rdocs, err := ascode.ParseDocs(buf.Bytes())
+		rdocs, err := ParseDocs(buf.Bytes())
 		if err != nil {
 			return nil, err
 		}
@@ -211,6 +164,73 @@ func expandStatusPages(docs []ascode.Doc, pages []statusPage) ([]ascode.Doc, err
 			return docs, nil
 		}
 	}
-	return append(docs, ascode.Doc{APIVersion: ascode.APIVersion, Kind: "Routing", Metadata: ascode.Metadata{Name: "routing"},
+	return append(docs, Doc{APIVersion: APIVersion, Kind: "Routing", Metadata: Metadata{Name: "routing"},
 		Spec: map[string]any{"receiver": root, "routes": routes}}), nil
+}
+
+// foldStatusPages is expandStatusPages backwards, for export: every status_page Receiver whose
+// routes are only the page's own (`continue: true`, one `monitor` matcher or none) becomes one
+// StatusPage naming that receiver, and those routes leave the Routing doc. The Receiver stays, so
+// its secrets keep their secretRef placeholders and the page applies with `receiver:`.
+func foldStatusPages(docs []Doc) []Doc {
+	ri := slices.IndexFunc(docs, func(d Doc) bool { return d.Kind == "Routing" })
+	if ri < 0 {
+		return docs
+	}
+	routes, _ := docs[ri].Spec["routes"].([]any)
+	var pages []Doc
+	for _, d := range docs {
+		if d.Kind != "Receiver" || d.Spec["kind"] != "status_page" {
+			continue
+		}
+		var comps []any
+		kept := routes[:0:0]
+		for _, r := range routes {
+			m, _ := r.(map[string]any)
+			if mon, ok := pageRoute(m, d.Metadata.Name); ok {
+				if mon != "" {
+					comps = append(comps, map[string]any{"monitor": mon})
+				}
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if len(comps) == 0 {
+			continue // a page needs a component; leave the routes as they are
+		}
+		routes = kept
+		pages = append(pages, Doc{APIVersion: APIVersion, Kind: "StatusPage",
+			Metadata: Metadata{Name: strings.TrimPrefix(d.Metadata.Name, "status-")},
+			Spec:     map[string]any{"receiver": d.Metadata.Name, "components": comps}})
+	}
+	if len(pages) == 0 {
+		return docs
+	}
+	docs[ri].Spec["routes"] = routes
+	return append(docs, pages...)
+}
+
+// pageRoute reports whether route is one a StatusPage makes for receiver, with its monitor ("" for
+// the catch-all route).
+func pageRoute(route map[string]any, receiver string) (string, bool) {
+	if route["receiver"] != receiver || route["continue"] != true {
+		return "", false
+	}
+	for f, v := range route {
+		empty := v == nil || v == false || v == "" || fmt.Sprint(v) == "[]" || fmt.Sprint(v) == "map[]"
+		if f != "receiver" && f != "continue" && f != "matchers" && !empty {
+			return "", false
+		}
+	}
+	ms, _ := route["matchers"].([]any)
+	switch len(ms) {
+	case 0:
+		return "", true
+	case 1:
+		m, _ := ms[0].(map[string]any)
+		if v, _ := m["value"].(string); m["name"] == "monitor" && (m["op"] == "eq" || m["op"] == nil) && v != "" {
+			return v, true
+		}
+	}
+	return "", false
 }

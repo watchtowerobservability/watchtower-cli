@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,8 +19,21 @@ type Manifest struct {
 	Docs       []Doc
 }
 
-// ManagedBy is the label value for objects created from repo's file at path.
-func ManagedBy(repo, path string) string { return "manifest:" + repo + "@" + path }
+// ManagedBy is the owner (A7) of objects created from repo's file at path: `config:<repo>@<path>`,
+// the same `config:<source>` form `wtctl apply --source` stamps.
+func ManagedBy(repo, path string) string { return "config:" + repo + "@" + path }
+
+// SameSource reports whether two owners name the same config source; the older
+// `manifest:<repo>@<path>` stamp is the same source as `config:<repo>@<path>`.
+func SameSource(a, b string) bool {
+	norm := func(s string) string {
+		if rest, ok := strings.CutPrefix(s, "manifest:"); ok {
+			return "config:" + rest
+		}
+		return s
+	}
+	return a != "" && norm(a) == norm(b)
+}
 
 // ParseManifest decodes a watchtower.yaml. Unknown fields beside apiVersion/kind/metadata/spec are
 // errors (a typo must not silently drop a section); every doc is labelled managed-by.
@@ -52,7 +66,14 @@ func ParseManifest(src []byte, repo, path string) (*Manifest, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	src, pages, err := splitStatusPages(src)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	docs, err := ParseDocs(src)
+	if err == nil {
+		docs, err = expandStatusPages(docs, pages)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}

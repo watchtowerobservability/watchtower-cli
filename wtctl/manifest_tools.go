@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +15,12 @@ import (
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
+
+// kindSchemaJSON is a copy of docs/product/watchtower.schema.json (`wtctl schema --openapi
+// apps/web/openapi.json`; go:embed cannot leave the module); keep the two identical.
+//
+//go:embed watchtower.schema.json
+var kindSchemaJSON []byte
 
 // validateMain is `wtctl validate`: everything plan checks before it talks to the API (sections,
 // kinds, defaults, generators, secret references, resolvers), with no API call.
@@ -27,7 +34,7 @@ func validateMain(_ context.Context, args []string, out io.Writer) error {
 	if o.file == "" {
 		return errors.New("-f <dir|file> is required")
 	}
-	docs, err := loadDocs(o.file)
+	docs, err := ascode.LoadDocs(o.file)
 	if err != nil {
 		return err
 	}
@@ -38,6 +45,13 @@ func validateMain(_ context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if _, err := checkLogFilters(docs); err != nil {
+		return err
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(kindSchemaJSON, &schema); err != nil {
+		return fmt.Errorf("bundled schema: %w", err)
+	}
+	if err := ascode.ValidateDocs(schema, docs); err != nil {
 		return err
 	}
 	n := map[string]int{}

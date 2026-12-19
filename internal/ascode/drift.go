@@ -26,6 +26,7 @@ type DriftItem struct {
 func (c *Client) PlanManifest(ctx context.Context, m *Manifest) ([]Change, error) {
 	defer func(v bool) { c.PruneUnmanaged = v }(c.PruneUnmanaged)
 	c.PruneUnmanaged = true // drift reports every orphan, whoever made it
+	c.stampSource(m)
 	return c.Plan(ctx, m.Docs, true)
 }
 
@@ -52,6 +53,7 @@ func Drifts(plan []Change) []DriftItem {
 // ApplyManifest writes the creates and updates of plan. Deletes are dropped (orphans are only
 // reported) and a step of a kind the file does not name is refused.
 func (c *Client) ApplyManifest(ctx context.Context, m *Manifest, plan []Change, secrets io.Writer) ([]Change, error) {
+	c.stampSource(m)
 	kinds := m.Kinds()
 	var steps []Change
 	for _, ch := range plan {
@@ -64,4 +66,12 @@ func (c *Client) ApplyManifest(ctx context.Context, m *Manifest, plan []Change, 
 		steps = append(steps, ch)
 	}
 	return c.Apply(ctx, steps, false, secrets)
+}
+
+// stampSource makes the client write as the manifest's source (`config:<repo>@<path>`), so the
+// server's git-sync stamps owners exactly like `wtctl manifest` does.
+func (c *Client) stampSource(m *Manifest) {
+	if m.Repo != "" || m.Path != "" {
+		c.ManagedBy = ManagedBy(m.Repo, m.Path)
+	}
 }

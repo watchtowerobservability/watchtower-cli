@@ -52,12 +52,12 @@ func (managedRuleOps) update(ctx context.Context, c *Client, it Item, _ string, 
 // remove forgets the override: the rule stays as it is (Watchtower owns it).
 func (managedRuleOps) remove(context.Context, *Client, Item) error { return nil }
 
-// serviceSettingsOps maps `kind: ServiceSettings` (name = service) onto PATCH services/{svc}/settings.
-// The API lists no services' settings, so the kind is NoList and every apply is sent.
+// serviceSettingsOps maps `kind: ServiceSettings` (name = service) onto PATCH services/{svc}/settings;
+// GET services/settings lists the services whose settings were set (export and drift).
 type serviceSettingsOps struct{}
 
-func (serviceSettingsOps) list(context.Context, *Client) (map[string]Item, error) {
-	return map[string]Item{}, nil
+func (serviceSettingsOps) list(ctx context.Context, c *Client) (map[string]Item, error) {
+	return c.List(ctx, &Kind{Name: "ServiceSettings", Path: "services/settings", Key: "service"})
 }
 
 func (serviceSettingsOps) create(ctx context.Context, c *Client, name string, spec map[string]any) (map[string]any, error) {

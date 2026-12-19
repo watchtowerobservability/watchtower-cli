@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,8 +58,15 @@ func (c *Client) Scope() string {
 
 // New builds a client; hc may be nil for http.DefaultClient.
 func New(api, key, project string, hc *http.Client) (*Client, error) {
-	if api == "" || key == "" || project == "" {
-		return nil, errors.New("api url, key and project are required")
+	var miss []string
+	for _, m := range [][2]string{{api, "an API url (--api or $WT_API_URL)"}, {key, "an API key (--key, $WT_API_KEY, $WT_TOKEN or `wt login`)"},
+		{project, "a project (--project, $WT_PROJECT, .watchtower.json or `wt login`)"}} {
+		if m[0] == "" {
+			miss = append(miss, m[1])
+		}
+	}
+	if len(miss) > 0 {
+		return nil, errors.New("missing " + strings.Join(miss, ", "))
 	}
 	opts := []wtapi.ClientOption{wtapi.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
 		r.Header.Set("Authorization", "Bearer "+key)
@@ -334,7 +342,7 @@ func (c *Client) Update(ctx context.Context, k *Kind, it Item, name string, spec
 		if v, ok := it.Body["version"].(float64); k.Versioned && ok {
 			hdr = map[string]string{"If-Match": strconv.Itoa(int(v))}
 		}
-		for _, f := range k.UpdateOmit {
+		for _, f := range slices.Concat(k.UpdateOmit, k.Extras) {
 			delete(body, f)
 		}
 		err = c.Do(ctx, k.updateMethod(), k.itemPath(it.Ref), hdr, body, &out)

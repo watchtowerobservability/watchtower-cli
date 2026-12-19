@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1 (2026-12-19)
+- `wt validate` checks every object's fields against its kind's schema with no API call: the JSON Schema of `wt schema` ships inside the CLI (also published as `docs/product/watchtower.schema.json`). Unknown fields, missing required fields and bad enum values fail with `Kind/name: field: reason`.
+- Apply order is a topological sort by references (the kind ranking only breaks ties); `plan` prints it, and a reference cycle fails naming it (`reference cycle: Receiver/a -> EscalationPolicy/p -> Receiver/a`).
+- Kinds: `ServiceSettings` is listed (`GET /services/settings`), so `plan` diffs it instead of sending it every time and `export` writes it; `export` folds a status page's receiver and routes into one `StatusPage` (`receiver:` set).
+- `wt manifest` and the server's git-sync stamp `config:<repo>@<path>` (was `manifest:<repo>@<path>`, still read as the same source) and both accept `StatusPage` / `statusPage:` / `statusPages:`.
+- `teamRef` resolves with a project key (the API now lets a project key list its org's teams).
+
 ## 0.12.0 (2026-12-19)
 - One format, one engine: `watchtower.yaml`/`watchtower.json` accepts every kind `-f <dir>` knows as a section (kind name, `monitors`, `alertRules`, `alert_rules`; old section names stay aliases), with the same field names; the server's manifest sources accept the same file.
 - `defaults:` per kind merged under every object, and `generate: [{forEach: services | [list], kind, template}]` with `{{item}}`/`{{service}}`; `plan` shows the expanded objects.
@@ -19,6 +26,11 @@
 - `wt activity events [--q] [--action] [--account] [--actor] [--from] [--to] [--cursor-at <RFC 3339>] [--total] [--limit]`: the project Activity log from a timestamp cursor, with the matching total.
 - `wt activity stats --by action|actor|day|hour|5m|metadata.<key> [--group f] [--distinct account_id|actor_id]` plus the same filters.
 - `wt erase activity-subject <id>`: one-call Activity subject erase (account and actor, sessions revoked); works with an `erase:activity` key (`wt keys create --scope erase:activity`).
+- New kinds: `ManagedRuleOverride` (disable or tune a rule Watchtower made, named by its managed key such as `service_silent/checkout`, never its id; `export` writes one for each disabled managed rule and no longer exports managed rules as `AlertRule`), `AlertSettings` (project alerting settings), `ServiceSettings` (per service, e.g. `reports: on_problem_only`). `StatusPage` components take `name` and `group`, `receiver` names an existing incident-webhook receiver, and `statusPage:`/`statusPages:` are sections.
+- Inline `slo` on a `Monitor` and `fromTemplate` on an `AlertRule` are sent on create and never drift; routes may carry `key`.
+- `apply --verify` / `plan --verify`: `IssueSettings` `assert.scrubPreview` (`{message, tags, contexts, keep: [tags.lucida_id]}`) and `AlertRule` `backtest: {window: 7d, maxFires: N}` run before anything is written; after apply, changed receivers get a dry-run test (never `status_page` ones) and a read-back fails on leftover drift naming the field. Expression fields that differ only in whitespace are not drift.
+- `--api` defaults to `https://watchtowerops.net` (after `$WT_API_URL` and `.watchtower.json`); the project comes from `.watchtower.json` like `deploy`; `$WT_TOKEN` works as the key; a missing setting is named with how to set it.
+- `wt doctor` on Windows warns when `wt` runs Windows Terminal's `wt.exe`; use `wtctl` there.
 - Fixed: `wt erase user` panicked on start (its `--key` flag clashed with the API token flag); the subject attribute is now `--subject-key` (default `user.id`).
 
 ## 0.11.0 (2026-12-18)

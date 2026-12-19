@@ -8,7 +8,6 @@ import (
 	"io"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,8 +57,10 @@ func (c Change) String() string {
 // Plan compares the manifests with the live project. With prune, live resources of the manifests'
 // kinds that no manifest names are planned for deletion.
 func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, error) {
-	docs = slices.Clone(docs)
-	sort.SliceStable(docs, func(i, j int) bool { return kindRank(docs[i].Kind) < kindRank(docs[j].Kind) })
+	docs, err := orderDocs(docs)
+	if err != nil {
+		return nil, err
+	}
 	live := map[string]map[string]Item{}
 	var out []Change
 	want := map[string]bool{}
@@ -113,6 +114,9 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			cmp, err := c.resolveRefs(k, localSpec(k, d.Spec), false)
 			if err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", k.Name, d.Metadata.Name, err)
+			}
+			for _, f := range k.Extras {
+				delete(cmp, f)
 			}
 			ch.Fields = subsetDiff(withoutSecrets(k, cmp), it.Body, "")
 			if k.Name == "Routing" {
@@ -380,12 +384,24 @@ func subsetDiff(want map[string]any, have map[string]any, prefix string) (out []
 				out = append(out, subsetValue(wa[i], ha[i], fmt.Sprintf("%s[%d]", path, i))...)
 			}
 		case h == nil && (wIsArr && len(wa) == 0 || wok && len(wm) == 0): // an empty list the server leaves out
-		case w == nil && h == nil, reflect.DeepEqual(w, h):
+		case w == nil && h == nil, reflect.DeepEqual(w, h), sameExpr(f, w, h):
 		default:
 			out = append(out, fmt.Sprintf("%s: %s -> %s", path, short(h), short(w)))
 		}
 	}
 	return out
+}
+
+// sameExpr: the server reformats expressions (`a>1` is stored as `a > 1`), so an expression field
+// differs only when it differs outside whitespace.
+func sameExpr(field string, w, h any) bool {
+	ws, ok1 := w.(string)
+	hs, ok2 := h.(string)
+	if !ok1 || !ok2 || !(strings.HasSuffix(field, "expr") || strings.HasSuffix(field, "expression")) {
+		return false
+	}
+	strip := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return strip(ws) == strip(hs)
 }
 
 // subsetValue is subsetDiff for one array element: a map is a subset, a list recurses, a scalar is equal.
@@ -462,7 +478,6 @@ func Summary(plan []Change) string {
 		}
 		byKind[c.Kind] = append(byKind[c.Kind], c)
 	}
-	sort.SliceStable(order, func(i, j int) bool { return kindRank(order[i]) < kindRank(order[j]) })
 	for _, kind := range order {
 		n := map[string]int{}
 		for _, c := range byKind[kind] {
@@ -537,8 +552,7 @@ func owner(b map[string]any) string {
 
 // owns reports whether the object is managed by this client's source (--prune deletes only those).
 func (c *Client) owns(b map[string]any) bool {
-	o := owner(b)
-	return o != "" && o == c.ManagedBy
+	return SameSource(owner(b), c.ManagedBy)
 }
 
 // adoptable owners are the SDK's and Watchtower's own objects: an apply takes them over (A7);

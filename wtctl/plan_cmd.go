@@ -24,6 +24,9 @@ func planMain(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprint(out, ascode.Summary(plan))
+	if err := o.verifyBefore(ctx, c, plan); err != nil {
+		return err
+	}
 	if (*detailed || *exitAlias) && ascode.Count(plan) > 0 {
 		return exitCode(2)
 	}

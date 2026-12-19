@@ -34,6 +34,7 @@ type Metadata struct {
 }
 
 // LoadDocs reads a file, or every .yaml/.yml/.json file below a directory (multi-document YAML allowed).
+// StatusPage objects and sections become their receiver and routes (see expandStatusPages).
 func LoadDocs(path string) ([]Doc, error) {
 	var files []string
 	st, err := os.Stat(path)
@@ -55,18 +56,24 @@ func LoadDocs(path string) ([]Doc, error) {
 		files = []string{path}
 	}
 	var docs []Doc
+	var pages []statusPage
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			return nil, err
 		}
+		b, ps, err := splitStatusPages(b)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		pages = append(pages, ps...)
 		got, err := ParseDocs(b)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		docs = append(docs, got...)
 	}
-	return docs, nil
+	return expandStatusPages(docs, pages)
 }
 
 // Resolvers run over the loaded manifests before Plan diffs them (wtctl plan/apply/diff/validate).

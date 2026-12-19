@@ -72,7 +72,7 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 			docs = append(docs, d)
 		}
 	}
-	return docs, nil
+	return foldStatusPages(docs), nil
 }
 
 // ExportDoc turns a live body into a manifest.

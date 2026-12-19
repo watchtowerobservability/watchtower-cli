@@ -116,10 +116,10 @@ func TestExportAsFileRoundTrips(t *testing.T) {
 
 func TestSummaryGroupsByKind(t *testing.T) {
 	s := ascode.Summary([]ascode.Change{
+		{Op: ascode.OpUpdate, Kind: "Environment", Name: "prod", Fields: []string{"x.y: 1 -> 2"}},
 		{Op: ascode.OpCreate, Kind: "Monitor", Name: "a"},
 		{Op: ascode.OpNoop, Kind: "Monitor", Name: "b"},
-		{Op: ascode.OpUpdate, Kind: "Environment", Name: "prod", Fields: []string{"x.y: 1 -> 2"}},
-	})
+	}) // in plan order, which Plan sorts by references (E8)
 	if !strings.HasPrefix(s, "Environment +0 ~1 -0 =0\n") || !strings.Contains(s, "Monitor +1 ~0 -0 =1") ||
 		!strings.Contains(s, "apply order: Environment -> Monitor") || !strings.HasSuffix(s, "2 change(s)\n") {
 		t.Fatal(s)

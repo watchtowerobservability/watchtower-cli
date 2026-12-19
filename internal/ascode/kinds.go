@@ -48,6 +48,9 @@ type Kind struct {
 	Refs []Ref
 	// ExportOmit are server-owned body fields `export` leaves out of the manifest.
 	ExportOmit []string
+	// Extras are create-body fields the API takes on top of its schema (A6: inline `slo` on a Monitor,
+	// `fromTemplate` on an AlertRule): sent on create only, never schema-checked or compared.
+	Extras []string
 	// LocalFields are spec fields that steer wtctl only (write_token_to, token_env): never sent, never compared.
 	LocalFields []string
 
@@ -91,7 +94,7 @@ var Kinds = []*Kind{
 	{Name: "CiSource", Path: "ci-sources", Key: "repo", CreateOnly: true, SecretOut: "secret", LocalFields: []string{"write_token_to", "token_env"}},
 	{Name: "RedactionDetectors", Path: "redaction/detectors", Singleton: true, NoPrune: true}, // name: any, one document per project
 	// Per-project settings singletons (GET, then PUT; issue settings PATCH). Read-only response fields are ExportOmit.
-	{Name: "IssueSettings", Path: "issue-settings", Singleton: true, NoPrune: true, Update: "PATCH", DropNull: true}, // store_ip, safe_fields, auto_resolve_days, ...
+	{Name: "IssueSettings", Path: "issue-settings", Singleton: true, NoPrune: true, Update: "PATCH", DropNull: true, LocalFields: []string{"assert"}}, // store_ip, safe_fields, auto_resolve_days, ...
 	{Name: "AiSettings", Path: "ai/settings", Singleton: true, NoPrune: true, DropNull: true},
 	{Name: "SamplingRules", Path: "sampling/rules", Singleton: true, NoPrune: true, ExportOmit: []string{"version", "effective", "enforced_by_pipeline"}}, // spec: {rules: [...]}
 	{Name: "AdaptiveSampling", Path: "sampling/adaptive", Singleton: true, NoPrune: true},                                                                 // spec: {adaptive_sampling?, trace_limits?}
@@ -113,12 +116,12 @@ var Kinds = []*Kind{
 	{Name: "Routing", Path: "routing", Singleton: true, NoPrune: true, // a route's `receiver` names a Receiver, at any depth
 		Refs: []Ref{{From: "receiver", Kind: "Receiver", Tree: "routes"}}},
 	{Name: "InhibitRule", Path: "inhibit-rules"},
-	{Name: "AlertRule", Path: "alert-rules", Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
+	{Name: "AlertRule", Path: "alert-rules", Extras: []string{"fromTemplate"}, LocalFields: []string{"backtest"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
 	// Disable or tune a rule Watchtower made (name = managed key, e.g. "service_silent/checkout"), never by id.
 	{Name: "ManagedRuleOverride", Path: "alert-rules", NoPrune: true, NoDelete: true, ops: managedRuleOps{}},
 	{Name: "AlertSettings", Path: "alert-settings", Singleton: true, NoPrune: true}, // project-wide alerting settings
 	// Per-service settings (name = service; spec e.g. {reports: {on_problem_only: true}}); PATCHed on every apply.
-	{Name: "ServiceSettings", Path: "services", NoList: true, NoPrune: true, NoDelete: true, ops: serviceSettingsOps{}},
+	{Name: "ServiceSettings", Path: "services", Key: "service", NoPrune: true, NoDelete: true, ops: serviceSettingsOps{}},
 	// A Cloud SIEM detection rule; `wtctl security test` checks one against sample logs before apply.
 	{Name: "SecurityRule", Path: "security/rules", Update: "PATCH"},
 	{Name: "RuleGroup", Path: "rule-groups", ByName: true, NoList: true, NoPrune: true},
@@ -128,7 +131,7 @@ var Kinds = []*Kind{
 	{Name: "ReportSchedule", Path: "report-schedules", CreateOnly: true,
 		Refs: []Ref{{From: "receiver", To: "receiver_id", Kind: "Receiver"}}},
 	{Name: "Silence", Path: "silences", Key: "comment"}, // a silence has no name: its comment is the identity
-	{Name: "Monitor", Path: "monitors", ExportOmit: []string{"last_run_at", "rule_id"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
+	{Name: "Monitor", Path: "monitors", Extras: []string{"slo"}, ExportOmit: []string{"last_run_at", "rule_id"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
 	{Name: "Slo", Path: "slos", Refs: []Ref{
 		{From: "env", To: "env_id", Kind: "Environment"},
 		{From: "sli.availability.monitor", Kind: "Monitor"},
