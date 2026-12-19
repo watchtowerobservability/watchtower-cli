@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,10 +39,11 @@ func receiversMain(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		id := ""
+		id, kind := "", ""
 		for _, r := range rows {
 			if r["id"] == pos[0] || r["name"] == pos[0] {
 				id, _ = r["id"].(string)
+				kind, _ = r["kind"].(string)
 			}
 		}
 		if id == "" {
@@ -58,7 +60,7 @@ func receiversMain(ctx context.Context, args []string, out io.Writer) error {
 		if o.json {
 			return emitOne(out, v)
 		}
-		if _, err := fmt.Fprintf(out, "test %v to %s: %v\n", v["notification_id"], pos[0], v["delivery"]); err != nil {
+		if _, err := fmt.Fprintln(out, receiverTestLine(pos[0], kind, *dry, v)); err != nil {
 			return err
 		}
 		if v["delivery"] == "failed" {
@@ -67,4 +69,41 @@ func receiversMain(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	return errors.New(opsUsage)
+}
+
+// receiverTestLine is the one line `receivers test` prints. A dry run answers 200
+// `{receiver_id, kind, payload}` (nothing sent); a real test 202 `{notification_id, delivery, reason}`.
+func receiverTestLine(target, kind string, dry bool, v map[string]any) string {
+	if k, _ := v["kind"].(string); k != "" {
+		kind = k
+	}
+	if kind == "" {
+		kind = "receiver"
+	}
+	if id, _ := v["receiver_id"].(string); id != "" && id != target {
+		target += " (" + id + ")"
+	}
+	if _, has := v["payload"]; dry || has {
+		line := fmt.Sprintf("dry run: %s test to %s is valid, nothing sent", kind, target)
+		if b, err := json.Marshal(v["payload"]); err == nil && v["payload"] != nil {
+			if len(b) > 300 {
+				b = append(b[:300], "..."...)
+			}
+			line += "; would send " + string(b)
+		}
+		return line
+	}
+	line := fmt.Sprintf("%s test to %s", kind, target)
+	if n, _ := v["notification_id"].(string); n != "" {
+		line += ": notification " + n
+	}
+	d, _ := v["delivery"].(string)
+	if d == "" {
+		d = "queued"
+	}
+	line += ", delivery " + d
+	if r, _ := v["reason"].(string); r != "" {
+		line += " (" + r + ")"
+	}
+	return line
 }

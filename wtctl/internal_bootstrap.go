@@ -53,8 +53,8 @@ type page struct {
 	Next *string          `json:"next_cursor"`
 }
 
-// listAll follows cursors.
-func listAll(ctx context.Context, o internalOpts, path string) ([]map[string]any, error) {
+// listAllInternal follows cursors.
+func listAllInternal(ctx context.Context, o internalOpts, path string) ([]map[string]any, error) {
 	var all []map[string]any
 	cursor := ""
 	for {
@@ -87,7 +87,7 @@ func findBy(items []map[string]any, field, want string) string {
 // ensure creates the resource unless one with the same field value exists; returns its id and
 // the create response when it was created (nil when it already existed).
 func ensure(ctx context.Context, o internalOpts, listPath, createPath, field, want string, body map[string]any) (id string, made map[string]any, err error) {
-	items, err := listAll(ctx, o, listPath)
+	items, err := listAllInternal(ctx, o, listPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -113,7 +113,7 @@ func internalBootstrap(ctx context.Context, o internalOpts, out io.Writer) error
 	if err != nil {
 		return fmt.Errorf("project: %w", err)
 	}
-	envs, err := listAll(ctx, o, "/v1/projects/"+prj+"/environments")
+	envs, err := listAllInternal(ctx, o, "/v1/projects/"+prj+"/environments")
 	if err != nil || len(envs) == 0 {
 		return fmt.Errorf("environment: %v", err)
 	}

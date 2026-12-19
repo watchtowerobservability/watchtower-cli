@@ -64,6 +64,7 @@ func fleetMain(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
+	*api = orDefaultAPI(*api)
 	if *api == "" || *key == "" || *project == "" {
 		return errors.New("--api, --key and --project are required")
 	}

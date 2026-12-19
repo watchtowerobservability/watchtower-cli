@@ -60,6 +60,7 @@ func (o *queryOpts) flags(fs *flag.FlagSet, limit int) {
 }
 
 func (o *queryOpts) base() (string, error) {
+	o.api = orDefaultAPI(o.api)
 	if o.api == "" || o.key == "" || o.project == "" {
 		return "", errors.New("--api, --key and --project are required (or $WT_API_URL, $WT_API_KEY, $WT_PROJECT, or wtctl login)")
 	}

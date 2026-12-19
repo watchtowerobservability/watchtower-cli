@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
@@ -81,7 +82,7 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, fro
 func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, out io.Writer) error {
 	var v map[string]any
 	if err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v); err != nil {
-		return err
+		return backtestHint(err)
 	}
 	// a long range answers 202 with a job: poll it
 	for jid, _ := v["id"].(string); jid != "" && v["transitions"] == nil; {
@@ -116,4 +117,12 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 		}
 	}
 	return nil
+}
+
+// backtestHint adds what to do to the API's refusal to backtest a rule Watchtower manages.
+func backtestHint(err error) error {
+	if err != nil && strings.Contains(err.Error(), "managed rules cannot be backtested") {
+		return fmt.Errorf("%w\nhint: backtest a copy instead: `wtctl export --kinds AlertRule --out rules/`, or write the rule to rule.yaml, then `wtctl alerts backtest rule.yaml`", err)
+	}
+	return err
 }

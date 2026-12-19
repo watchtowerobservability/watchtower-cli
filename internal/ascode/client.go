@@ -49,7 +49,10 @@ type Client struct {
 	// run as one apply (history, rollback). ContinueOnError keeps going past a failed write and rolls nothing back.
 	ApplyID, Commit string
 	ContinueOnError bool
-	Unmanaged       []string // "Kind/name" kept by the last prune because no marker proved wtctl owns it
+	// NoRollback: a failed write ends the run and nothing is undone (`apply --resume`: the apply keeps
+	// what it wrote and can be resumed again; `wtctl rollback <id>` undoes all of it).
+	NoRollback bool
+	Unmanaged  []string // "Kind/name" kept by the last prune because no marker proved wtctl owns it
 
 	openapi      map[string]any // the API's OpenAPI document, fetched once per client for Plan's schema check
 	openapiTried bool
@@ -64,8 +67,16 @@ type Client struct {
 	// to one that is not live either gets an error naming the kinds to add.
 	Skipped map[string]bool
 
+	exportOnly map[string]bool // set by ExportSince: Export keeps only these "Kind/id" objects
+	exportHit  map[string]bool // those of exportOnly that Export found
+
 	features []string   // GET /v1/meta features, fetched once (non-nil once asked)
 	rec      *[]batchOp // set while apply collects a write for a batch instead of sending it
+	// recIfMatch: a collected write may carry If-Match (an op of `POST applies` takes if_match; /batch does not)
+	recIfMatch bool
+	// StateDir is where a server-side apply journals the one-time secrets it reveals (JournalPath)
+	// before printing them; "" = not journaled.
+	StateDir string
 
 	// Retry is how long a 429 or 503 is waited out (backoff.go). The zero value does not wait: the
 	// call returns *RateLimited and the consumer decides (wtctl waits, the operator requeues).
@@ -173,10 +184,11 @@ func (c *Client) do(ctx context.Context, method, rel string, body, out any) erro
 // all its tries; what the policy does not cover is returned as *RateLimited.
 func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]string, body, out any) error {
 	if c.rec != nil && method != http.MethodGet { // batch.go: the write is collected, not sent
-		if len(hdr) > 0 || strings.HasPrefix(rel, "/v1/") || strings.ContainsAny(rel, "{?") {
+		im, onlyIM := hdr["If-Match"]
+		if len(hdr) > 0 && !(c.recIfMatch && onlyIM && len(hdr) == 1) || strings.HasPrefix(rel, "/v1/") || strings.ContainsAny(rel, "{?") {
 			return errNoBatch
 		}
-		*c.rec = append(*c.rec, batchOp{Method: method, Path: rel, Body: body})
+		*c.rec = append(*c.rec, batchOp{Method: method, Path: rel, Body: body, IfMatch: im})
 		return nil
 	}
 	var raw []byte

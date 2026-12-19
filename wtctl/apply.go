@@ -19,15 +19,19 @@ import (
 const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--verify] [--format text|markdown|json] [-f base -f overlay ...] [--secrets-file f.env] [--kinds Monitor,AlertRule] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
 	"       wtctl apply -f <dir|file> [-f overlay ...] --project <id> (or --org <id> for org-only manifests) [--secrets-file f.env] [--kinds Monitor,AlertRule] [--dry-run] [--verify] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
 	"       wtctl apply ... [--commit <sha>] [--continue-on-error] [--no-batch]   (atomic by default: a failed write rolls the run back)\n" +
+	"       wtctl apply ... [--quiet | --summary]   (only the final lines, or the counts per kind first, instead of every object)\n" +
+	"       wtctl apply ... --async [--idempotency-key k]   (the server runs the whole plan under one apply id; prints the id and exits 0)\n" +
+	"       wtctl apply --wait <apply-id>   (poll a server-side apply to the end and print its one-time secrets once; exit 1 unless it succeeded)\n" +
+	"       wtctl apply ... --resume <apply-id>   (plan again and apply what is missing under the same apply id; after failed or interrupted)\n" +
 	"       wtctl apply --recover <apply-id>   (print the one-time secrets an interrupted apply saved, once, and delete the file)\n" +
 	"       wtctl plan ... --against-empty   (as if the project held nothing: can this config build a project from scratch)\n" +
 	"       wtctl plan ... --summary   (counts per kind only)\n" +
 	"       wtctl history [--limit 20] [--json] | rollback <apply-id>\n" +
 	"       wtctl secrets list|template -f <dir|file> [--secrets-file f.env]   (secretRefs and whether each is set; list exits 1 when one is missing)\n" +
 	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--part alerts,catalog] [--prune] [--json]\n" +
-	"       wtctl status [-f watchtower.json] [--part alerts,catalog] [--json]   (what apply would change; exit 0, nothing written)\n" +
-	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml] [--include-user]\n" +
-	"       wtctl validate [-f <dir|file>] [--kinds ...]   (offline: parse, defaults, generators, kinds)\n" +
+	"       wtctl status [--project <id>] [-f watchtower.json] [--part alerts,catalog] [--json]   (last apply, open config drift, rate-limit hits, and what apply would change; exit 0, nothing written)\n" +
+	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml] [--include-user] [--since <apply-id>]\n" +
+	"       wtctl validate [-f <dir|file>] [--kinds ...] [--json]   (offline: parse, defaults, generators, kinds)\n" +
 	"       wtctl fmt [-f <file>] [--check]   (stable key order, in place)\n" +
 	"       wtctl schema [--openapi apps/web/openapi.json] [--kind Monitor]   (JSON Schema of the manifest kinds)"
 
@@ -42,6 +46,9 @@ type asCodeOpts struct {
 	skipped                                     map[string]bool // manifests --kinds left out, for the unresolved-reference hint
 	stateDir                                    string          // where apply journals one-time secrets until it has printed them
 	dryRun, prune, pruneUnmanaged, json, verify bool
+	mode                                        string // apply output: "" every object, "quiet" or "summary"
+	async                                       bool   // apply --async: the server runs the plan
+	resume, idemKey                             string // apply --resume <apply-id>; --idempotency-key of --async
 }
 
 func (o *asCodeOpts) flags(name string) *flag.FlagSet {
@@ -110,6 +117,9 @@ func (o *asCodeOpts) client(fs *flag.FlagSet, args []string) (*ascode.Client, er
 func cliClient(c *ascode.Client, err error) (*ascode.Client, error) {
 	if err == nil {
 		c.Retry = ascode.RetryCLI(os.Stderr)
+		if dir, derr := watchtowerDir(); derr == nil { // `wtctl status` shows the last day's hits
+			c.Retry = ascode.CountRateLimits(c.Retry, ascode.RateHitsPath(dir, c.Scope()), nil)
+		}
 	}
 	return c, err
 }
@@ -235,9 +245,28 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 	recoverID := fs.String("recover", "", "apply id of an interrupted apply: print the one-time secrets it saved, once, say which of the keys still exist, and delete the file")
 	watch := fs.Bool("watch", false, "keep running and apply again whenever the files change")
 	every := fs.Duration("interval", 5*time.Second, "how often --watch looks at the files")
+	quiet := fs.Bool("quiet", false, "print only errors, the final `applied N change(s)` line, the apply id and one-time secrets")
+	summary := fs.Bool("summary", false, "print the counts per kind (as plan --summary) instead of one line per object")
+	fs.BoolVar(&o.async, "async", false, "send the whole plan as one server-side apply (POST applies), print the apply id and exit 0; follow it with --wait")
+	fs.StringVar(&o.idemKey, "idempotency-key", "", "with --async: the Idempotency-Key of the request (default a fresh one); the same key again answers the same apply, never a second run")
+	waitID := fs.String("wait", "", "apply id of a server-side apply: poll it to the end, progress on stderr; exit 0 when it succeeded, else 1")
+	fs.StringVar(&o.resume, "resume", "", "apply id of a failed or interrupted apply: plan again and apply what is missing under the same id, so one rollback covers all of it")
 	c, err := o.client(fs, args)
 	if err != nil {
 		return err
+	}
+	switch {
+	case *quiet && *summary:
+		return errors.New("--quiet and --summary: pick one")
+	case o.async && (o.dryRun || *watch || *cont):
+		return errors.New("--async cannot be combined with --dry-run, --watch or --continue-on-error")
+	case *quiet:
+		o.mode = "quiet"
+	case *summary:
+		o.mode = "summary"
+	}
+	if *waitID != "" {
+		return waitApply(ctx, c, *waitID, out)
 	}
 	c.Commit, c.ContinueOnError, c.NoBatch = *commit, *cont, *noBatch
 	dir, derr := watchtowerDir()
@@ -266,6 +295,13 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 // applyOnce plans and applies the manifests one time.
 func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Writer) error {
 	c.ApplyID = ascode.NewApplyID() // one recorded apply per run (wtctl history / rollback)
+	if o.resume != "" {
+		if _, err := c.Resumable(ctx, o.resume); err != nil {
+			return err
+		}
+		// a failed resume rolls nothing back: the apply keeps what it has and can be resumed again
+		c.ApplyID, c.NoRollback = o.resume, true
+	}
 	if o.stateDir != "" {
 		c.SecretJournal = ascode.JournalPath(o.stateDir, c.ApplyID)
 	}
@@ -276,6 +312,15 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 	if err := o.verifyBefore(ctx, c, plan); err != nil {
 		return err
 	}
+	if o.async {
+		c.StateDir = o.stateDir
+		st, err := c.ApplyAsync(ctx, plan, o.idemKey, o.resume, 2*time.Second, secretOut, applyProgress)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(out, ascode.AsyncText(st))
+		return err
+	}
 	done, err := c.Apply(ctx, plan, o.dryRun, secretOut)
 	if o.json {
 		if e := printChanges(out, done); e != nil {
@@ -283,28 +328,12 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		}
 		return err
 	}
-	deferred := 0
-	for _, ch := range done {
-		if ch.Op == ascode.OpDeferred {
-			deferred++
-		}
-		if ch.Changed() || ch.Op == ascode.OpDeferred {
-			fmt.Fprintln(out, ch)
-		}
+	fmt.Fprint(out, ascode.ApplyText(done, o.mode, o.dryRun, err != nil, c.ApplyID, ascode.CountStatusPages(o.file)))
+	if err != nil && o.resume != "" {
+		return fmt.Errorf("%w\nnothing was rolled back: `wtctl apply --resume %s` again applies the rest, `wtctl rollback %s` undoes the whole apply", err, o.resume, o.resume)
 	}
 	if err != nil {
 		return err
-	}
-	if deferred > 0 { // B-B: not a failure; plan shows them until Watchtower has made the rule
-		fmt.Fprintf(out, "%d deferred (marked >): apply again once the rule exists\n", deferred)
-	}
-	verb := "applied"
-	if o.dryRun {
-		verb = "would apply"
-	}
-	fmt.Fprintf(out, "%s %d change(s)\n", verb, ascode.Count(done))
-	if !o.dryRun && ascode.Count(done) > 0 {
-		fmt.Fprintf(out, "apply id %s (undo: wtctl rollback %s)\n", c.ApplyID, c.ApplyID)
 	}
 	if !o.verify || o.dryRun {
 		return nil
@@ -319,6 +348,24 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 	}
 	fmt.Fprintln(out, "verified: receivers tested (dry run), read-back shows no drift")
 	return nil
+}
+
+// applyProgress prints the progress of a server-side apply on stderr.
+func applyProgress(s ascode.ApplyStatus) {
+	fmt.Fprintf(os.Stderr, "apply %s: %s %d/%d\n", s.ApplyID, s.Status, s.Done, s.Total)
+}
+
+// waitApply is `wtctl apply --wait <apply-id>`: progress on stderr, the final lines on out.
+func waitApply(ctx context.Context, c *ascode.Client, id string, out io.Writer) error {
+	if dir, derr := watchtowerDir(); derr == nil { // the revealed secrets are journaled like a sync apply's
+		c.StateDir = dir
+	}
+	st, err := c.WaitApply(ctx, id, 2*time.Second, secretOut, applyProgress)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "applied %d change(s)\napply id %s (undo: wtctl rollback %s)\n", st.Done, id, id)
+	return err
 }
 
 // verifyBefore runs the checks declared in the manifests (--verify) before anything is written.
@@ -348,11 +395,6 @@ func (o *asCodeOpts) defaults() error {
 	if o.project == "" && o.org == "" {
 		o.project = pf.Project
 	}
-	if o.api == "" {
-		o.api = pf.API
-	}
-	if o.api == "" {
-		o.api = defaultAPI
-	}
+	o.api = orDefaultAPI(o.api)
 	return nil
 }

@@ -225,7 +225,7 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 	var j journal
 	res, err := c.apply(ctx, plan, dry, secrets, &j)
 	switch {
-	case err == nil || dry || c.ContinueOnError:
+	case err == nil || dry || c.ContinueOnError || c.NoRollback:
 	case c.ApplyID != "": // atomic: the server undoes every write of this run, deletes included
 		if msg, rerr := c.RollbackApply(context.WithoutCancel(ctx), c.ApplyID); rerr == nil {
 			err = fmt.Errorf("%w\n%s", err, msg)

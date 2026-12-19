@@ -34,40 +34,63 @@ func validateMain(_ context.Context, args []string, out io.Writer) error {
 	if o.file == "" {
 		return errors.New("-f <dir|file> is required")
 	}
-	docs, _, err := o.load()
+	n, err := o.validate()
+	if o.json { // {"file","valid","objects","kinds","errors"}; the exit code is the same as without --json
+		if e := json.NewEncoder(out).Encode(ascode.NewValidateResult(o.file, n, err)); e != nil {
+			return e
+		}
+		if err != nil {
+			return exitCode(1)
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if docs, err = ascode.Resolve(docs); err != nil {
-		return err
-	}
-	if _, err := checkLogFilters(docs); err != nil {
-		return err
-	}
-	var schema map[string]any
-	if err := json.Unmarshal(kindSchemaJSON, &schema); err != nil {
-		return fmt.Errorf("bundled schema: %w", err)
-	}
-	if err := ascode.ValidateDocs(schema, docs); err != nil {
-		return err
-	}
-	n := map[string]int{}
-	for _, d := range docs {
-		n[d.Kind]++
-	}
-	total := len(docs)
-	// A StatusPage is read as its receiver and routes, so it is no document of its own: count it
-	// here as `export` does, and the two numbers agree for the same directory.
-	if pages := ascode.CountStatusPages(o.file); pages > 0 && (o.kinds == "" || kindsNameStatusPage(o.kinds)) {
-		n["StatusPage"], total = pages, total+pages
-	}
+	total := 0
 	kinds := make([]string, 0, len(n))
 	for k := range n {
 		kinds = append(kinds, fmt.Sprintf("%s %d", k, n[k]))
+		total += n[k]
 	}
 	sort.Strings(kinds)
 	fmt.Fprintf(out, "%s: %d object(s) valid (%s)\n", o.file, total, strings.Join(kinds, ", "))
 	return nil
+}
+
+// validate runs the offline checks and counts the objects per kind (also those read before a
+// later check failed; nil when the files do not load).
+func (o *asCodeOpts) validate() (map[string]int, error) {
+	docs, _, err := o.load()
+	if err != nil {
+		return nil, err
+	}
+	count := func(docs []ascode.Doc) map[string]int {
+		n := map[string]int{}
+		for _, d := range docs {
+			n[d.Kind]++
+		}
+		// A StatusPage is read as its receiver and routes, so it is no document of its own: count it
+		// here as `export` does, and the two numbers agree for the same directory.
+		if pages := ascode.CountStatusPages(o.file); pages > 0 && (o.kinds == "" || kindsNameStatusPage(o.kinds)) {
+			n["StatusPage"] = pages
+		}
+		return n
+	}
+	resolved, err := ascode.Resolve(docs)
+	if err != nil {
+		return count(docs), err
+	}
+	docs = resolved
+	n := count(docs)
+	if _, err := checkLogFilters(docs); err != nil {
+		return n, err
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(kindSchemaJSON, &schema); err != nil {
+		return n, fmt.Errorf("bundled schema: %w", err)
+	}
+	return n, ascode.ValidateDocs(schema, docs)
 }
 
 func kindsNameStatusPage(kinds string) bool {

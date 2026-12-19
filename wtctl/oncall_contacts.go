@@ -27,7 +27,7 @@ func oncallMain(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		rows, err := listPages(ctx, base+"/oncall/who", o.key, 1000)
+		rows, err := listAll(ctx, base+"/oncall/who", o.key)
 		if err != nil {
 			return err
 		}
@@ -64,6 +64,13 @@ func whoRows(rows []map[string]any, policy string) []map[string]any {
 		c := map[string]any{}
 		for k, v := range r {
 			c[k] = v
+		}
+		// the person, not only the user id, when the API names them
+		name, _ := r["user_name"].(string)
+		if email, _ := r["user_email"].(string); email != "" && name != "" {
+			c["user"] = name + " <" + email + ">"
+		} else if name+email != "" {
+			c["user"] = name + email
 		}
 		for _, k := range []string{"via", "disabled"} {
 			var s []string

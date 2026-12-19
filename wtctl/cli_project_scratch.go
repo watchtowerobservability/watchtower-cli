@@ -8,11 +8,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
 const projectUsage = `usage: wtctl project create --ephemeral [--ttl 2h] --name <name> [--slug s] [--org org_...]   (scratch project: deleted at its TTL, notifications are dry runs, prints its id and a key once)
+       wtctl project create --ephemeral --rate-limit-low ...   (test project limited to 2 requests/s, burst 5, to see the 429 path: Retry-After, the CLI's waiting)
        wtctl project delete <prj_...>
        (both take --json and --api --key, or $WT_API_URL $WT_TOKEN/$WT_API_KEY; --org defaults to $WT_ORG, else the key's org)`
 
@@ -30,6 +32,7 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 		name := fs.String("name", "", "project name")
 		slug := fs.String("slug", "", "project slug; default from the name")
 		org := fs.String("org", os.Getenv("WT_ORG"), "org id; default $WT_ORG, else the key's org")
+		low := fs.Bool("rate-limit-low", false, "with --ephemeral: every request on the project's routes also counts in a bucket of 2 requests/s, burst 5 (limit `project_test`), so the 429 path can be seen")
 		pos, err := parseInterleaved(fs, args[1:])
 		if err != nil {
 			return err
@@ -46,7 +49,15 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 		if err := o.account(); err != nil {
 			return fmt.Errorf("project create: %w", err)
 		}
-		return projectCreate(ctx, out, &o, *org, scratchBody(*name, *slug, *ttl))
+		body := scratchBody(*name, *slug, *ttl)
+		if *low {
+			// an older server would ignore the field and hand back a project with the normal limit
+			if !metaHas(ctx, o.api, o.key, "rate_limit_test") {
+				return fmt.Errorf("project create: --rate-limit-low needs a server with the `rate_limit_test` feature (GET /v1/meta); %s does not list it", o.api)
+			}
+			body["rate_limit_test"] = true
+		}
+		return projectCreate(ctx, out, &o, *org, body)
 	case "delete":
 		pos, err := parseInterleaved(fs, args[1:])
 		if err != nil {
@@ -70,9 +81,7 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 
 // account fills the API URL like apply does (the hosted API when nothing names one) and requires a key.
 func (o *apiOpts) account() error {
-	if o.api == "" {
-		o.api = defaultAPI
-	}
+	o.api = orDefaultAPI(o.api)
 	if o.key == "" {
 		return errors.New("no API key: pass --key, set $WT_TOKEN or run `wtctl login`")
 	}
@@ -126,4 +135,15 @@ func projectCreate(ctx context.Context, out io.Writer, o *apiOpts, org string, b
 	_, err := fmt.Fprintf(out, "project  %s (%s)\nexpires  %s\nkey      %s\n\nexport WT_PROJECT=%s WT_API_KEY=%s\n",
 		res.ID, res.Slug, res.Ephemeral.ExpiresAt, res.Ephemeral.Token, res.ID, res.Ephemeral.Token)
 	return err
+}
+
+// metaHas reports whether the server lists the feature in `GET /v1/meta`; false when it cannot be asked.
+func metaHas(ctx context.Context, api, key, feature string) bool {
+	var meta struct {
+		Features []string `json:"features"`
+	}
+	if err := call(ctx, "GET", strings.TrimRight(api, "/")+"/v1/meta", key, nil, &meta); err != nil {
+		return false
+	}
+	return slices.Contains(meta.Features, feature)
 }

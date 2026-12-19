@@ -20,6 +20,8 @@ type batchOp struct {
 	Method string `json:"method"`
 	Path   string `json:"path"`
 	Body   any    `json:"body,omitempty"`
+	// IfMatch (server-side apply only): the version the write is conditional on, sent as If-Match.
+	IfMatch string `json:"if_match,omitempty"`
 }
 
 // pending is a change whose request waits in the batch being collected; slot is its place in the result.

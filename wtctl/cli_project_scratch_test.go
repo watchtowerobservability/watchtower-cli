@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,5 +63,33 @@ func TestScratchBody(t *testing.T) {
 	}
 	if b := scratchBody("x", "mine", time.Hour); b["slug"] != "mine" {
 		t.Fatalf("explicit slug lost: %v", b)
+	}
+}
+
+// Contract A: --rate-limit-low sends rate_limit_test: true, and only to a server that has the feature.
+func TestProjectCreateRateLimitLow(t *testing.T) {
+	features, body := `["rate_limit_test"]`, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/meta" {
+			_, _ = w.Write([]byte(`{"features":` + features + `}`))
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = w.Write([]byte(`{"id":"prj_1","slug":"x","ephemeral":{"expires_at":"t","token":"wtk_1"}}`))
+	}))
+	defer srv.Close()
+	args := []string{"create", "--ephemeral", "--rate-limit-low", "--name", "x", "--org", "org_1", "--api", srv.URL, "--key", "k"}
+	var out bytes.Buffer
+	if err := projectMain(context.Background(), args, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `"rate_limit_test":true`) || !strings.Contains(body, `"ephemeral":true`) {
+		t.Fatalf("body %s", body)
+	}
+	features, body = `["batch"]`, ""
+	err := projectMain(context.Background(), args, &out)
+	if err == nil || !strings.Contains(err.Error(), "rate_limit_test") || body != "" {
+		t.Fatalf("an older server must be refused before the create: %v, body %q", err, body)
 	}
 }

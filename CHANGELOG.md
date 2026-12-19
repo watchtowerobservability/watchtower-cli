@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.15.0 (2026-12-19)
+
+- `apply --async` runs the whole plan as one server-side apply (`POST /v1/projects/{prj}/applies`, one `Idempotency-Key`; `--idempotency-key` sets it, so a retried CI step never starts a second run), prints the apply id and exits 0. Nothing is held back: references to objects the same apply creates travel as `$result:<index>.id`, conditional writes carry `if_match`, and creates with one-time secrets are ops like any other. A write that cannot be one op (org-scoped or multi-request kinds, a key with `write_token_to`) is sent as an ordinary request under the same apply id, in plan order.
+- `apply --wait <apply-id>` polls it to the end (progress on stderr, exit 1 unless it succeeded) and prints the one-time secrets of the keys it created, once; they are journaled first, so `apply --recover` works.
+- `apply --resume <apply-id>` plans again and applies what is missing under the same apply id (after `failed` or `interrupted`, and for an apply that was sent one request per write), so one `rollback` covers all of it. A failed resume rolls nothing back and can be resumed again. A rolled-back apply cannot be resumed.
+- `--async`, `--wait` and `--resume` need a server that lists `async_apply` in `GET /v1/meta`; an older server gets an error that says so and nothing is written.
+- `apply --quiet` prints only errors, the final `applied N change(s)` line, the apply id and one-time secrets; `apply --summary` prints the counts per kind (as `plan --summary`) instead of one line per object.
+- `validate --json` prints `{"file","valid","objects","kinds","errors":[{"object","field","message"}]}`; the exit code is unchanged.
+- `status` shows the last apply (id, commit, age, status), the number of open `config_drift` conditions and how often this machine's `wtctl` was rate limited in the last 24 hours, before the plan. It no longer needs `-f`: without manifest files it prints those lines only. `status --json` prints that as the first line, then one line per change.
+- `export --since <apply-id>` exports only the objects changed since that apply: those written by a later apply that was not rolled back, those edited in the console or by an API call (from the project's audit events), and those with an open `config_drift` condition. Objects deleted since are listed on stderr.
+- `project create --ephemeral --rate-limit-low` creates a test project limited to 2 requests/s (burst 5), to see the 429 path. It needs `rate_limit_test` in `GET /v1/meta`.
+- Every command uses the same API URL default: `--api`, then `$WT_API_URL`, then the nearest `.watchtower.json`, then `https://watchtowerops.net`. `oncall`, `receivers`, `alerts`, `checkins`, `issues`, `conditions`, `monitors`, `query`, `logs`, `fleet`, `prompts` and `datasets` no longer fail with "--api is required" when `--project` and `$WT_TOKEN` are set.
+- Fixed: `oncall who` failed with 400 `unknown parameter limit` (it sent `?limit=200` to a route that is not paginated); `checkins ls` and `checkins timeline` sent the same parameter. `oncall who` shows the person's name and email when the API gives them.
+- Fixed: `receivers test <id> --dry-run` printed `test <nil> to rcv_…: <nil>`. It now prints the receiver kind, the target and what would be sent; a real test prints the notification id, the delivery state and the reason of a failure.
+- `alerts backtest <managed rule>` adds a hint to the API's 422: backtest a copy of the rule from a file.
+
 ## 0.14.0 (2026-12-19)
 
 - `apply`, `plan`, `export`, `rollback` and `--verify` wait out the API's rate limit: a `429` or `503` is retried after its `Retry-After` (seconds or an HTTP date), else with exponential backoff and jitter (up to 60 s a step, about 10 minutes per call), printing `rate limited, waiting 12s` once per wait. Creates are retried with the same `Idempotency-Key`, so nothing is created twice.

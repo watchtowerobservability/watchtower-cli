@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
@@ -18,11 +19,43 @@ func diffMain(ctx context.Context, args []string, out io.Writer) error {
 	return err
 }
 
-// statusMain is `wtctl status`: the same plan as diff (desired state matched by name, nothing
-// written), exit 0 whether or not it differs.
+// statusMain is `wtctl status`: the project's last apply, open config drift and this machine's
+// rate-limit hits, then (with manifest files) the same plan as diff; nothing is written and it
+// exits 0 whether or not the plan differs. --json prints the status object on the first line,
+// then one line per change.
 func statusMain(ctx context.Context, args []string, out io.Writer) error {
-	_, err := showPlan(ctx, "status", args, out)
-	return err
+	var o asCodeOpts
+	c, err := o.client(o.flags("status"), args)
+	if err != nil {
+		return err
+	}
+	var plan []ascode.Change
+	if o.file != "" {
+		if plan, err = o.plan(ctx, c); err != nil {
+			return err
+		}
+	}
+	if c.Project != "" { // applies and conditions belong to a project
+		st := c.Status(ctx)
+		if dir, derr := watchtowerDir(); derr == nil {
+			st.RateLimit = ascode.ReadRateHits(ascode.RateHitsPath(dir, c.Scope()), time.Now())
+		}
+		if o.json {
+			if err := json.NewEncoder(out).Encode(st); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprint(out, st.Text())
+		}
+	}
+	if o.file == "" {
+		return nil
+	}
+	if o.json {
+		return printChanges(out, plan)
+	}
+	fmt.Fprint(out, ascode.Summary(plan))
+	return nil
 }
 
 func showPlan(ctx context.Context, name string, args []string, out io.Writer) (int, error) {

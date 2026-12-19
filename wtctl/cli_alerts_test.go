@@ -70,7 +70,7 @@ func TestReceiversTest(t *testing.T) {
 	defer srv.Close()
 	var out bytes.Buffer
 	err := receiversMain(context.Background(), []string{"test", "--api", srv.URL, "--key", "k", "--project", "p", "ops-mail"}, &out)
-	if err == nil || !strings.Contains(err.Error(), "bounced") || !strings.Contains(out.String(), "n1 to ops-mail: failed") {
+	if err == nil || !strings.Contains(err.Error(), "bounced") || !strings.Contains(out.String(), "email test to ops-mail: notification n1, delivery failed (bounced)") {
 		t.Fatalf("err %v out %s", err, out.String())
 	}
 	err = receiversMain(context.Background(), []string{"test", "--api", srv.URL, "--key", "k", "--project", "p", "nope"}, &out)

@@ -19,8 +19,9 @@ func routingTest(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if o.api == "" || o.key == "" || o.project == "" || *lbl == "" {
-		return errors.New("usage: wtctl routing test --labels k=v,... --api <url> --key <key> --project <id>")
+	o.api = orDefaultAPI(o.api)
+	if o.key == "" || o.project == "" || *lbl == "" {
+		return errors.New("usage: wtctl routing test --labels k=v,... --key <key> --project <id> [--api <url>]")
 	}
 	labels := map[string]string{}
 	for _, kv := range strings.Split(*lbl, ",") {

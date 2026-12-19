@@ -18,6 +18,7 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&o.outDir, "out", "", "write one YAML file per resource into this directory")
 	asFile := fs.String("as-file", "", "write one watchtower.yaml (sections per kind, common values factored into defaults:) to this path")
 	user := fs.Bool("include-user", false, "also write your own ContactMethod and NotificationRule objects (per user: another person or project cannot apply them)")
+	since := fs.String("since", "", "apply id: export only the objects changed since that apply (by a later apply, in the console or by an API call, from the audit events; deletes are listed on stderr)")
 	c, err := o.client(fs, args)
 	if err != nil {
 		return err
@@ -27,7 +28,18 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 	if o.kinds != "" {
 		kinds = strings.Split(o.kinds, ",")
 	}
-	docs, err := c.Export(ctx, kinds)
+	var docs []ascode.Doc
+	if *since != "" {
+		var info ascode.Since
+		if docs, info, err = c.ExportSince(ctx, kinds, *since); err == nil {
+			fmt.Fprintf(os.Stderr, "since %s: %d later apply(s), %d object(s) edited outside an apply, %d drifted, %d object(s) to export\n", *since, info.Applies, info.Edited, info.Drifted, len(docs))
+			if len(info.Deleted) > 0 {
+				fmt.Fprintf(os.Stderr, "deleted since (nothing to export): %s\n", strings.Join(info.Deleted, ", "))
+			}
+		}
+	} else {
+		docs, err = c.Export(ctx, kinds)
+	}
 	if err != nil {
 		return err
 	}

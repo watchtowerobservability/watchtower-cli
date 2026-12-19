@@ -84,6 +84,9 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 			if SystemObject(k.Name, n) {
 				continue // recreated by the notifier
 			}
+			if !c.exported(k, n, items[n]) {
+				continue // export --since: not written since that apply
+			}
 			d := ExportDoc(k, n, items[n].Body)
 			if k.Name == "ManagedRuleOverride" {
 				if items[n].Body["enabled"] != false {

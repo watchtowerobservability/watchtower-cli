@@ -54,6 +54,7 @@ func datasetsMain(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
+	o.api = orDefaultAPI(o.api)
 	if o.api == "" || o.key == "" || o.project == "" || o.dataset == "" {
 		return errors.New("--api, --key, --project and --dataset are required")
 	}

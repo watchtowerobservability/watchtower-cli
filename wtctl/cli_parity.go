@@ -185,7 +185,7 @@ func checkinsTimeline(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rows, err := listPages(ctx, base+"/checkins", o.key, 5000)
+	rows, err := listAll(ctx, base+"/checkins", o.key)
 	if err != nil {
 		return err
 	}

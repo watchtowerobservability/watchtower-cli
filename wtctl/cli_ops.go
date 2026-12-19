@@ -24,7 +24,7 @@ const opsUsage = `usage: wtctl issues ls [--status unresolved] [--query q] [--li
        wtctl alerts ls [--state firing] [--severity s] [--service s] [--receiver id] | rules   (route_warnings: deleted or disabled receivers) | test <rule> [--receiver id] | backtest <rule|file.yaml> [--window 7d] | route --labels k=v,... | silence <rule> --for 1h --reason text
        wtctl receivers ls | test <name|id> [--dry-run]
        wtctl checkins ls | timeline <name|slug|id> [--hours 24]
-       (all take --json and --api --key --project, or $WT_API_URL $WT_TOKEN/$WT_API_KEY $WT_PROJECT)`
+       (all take --json and --api --key --project, or $WT_API_URL $WT_TOKEN/$WT_API_KEY $WT_PROJECT; the API defaults to https://watchtowerops.net)`
 
 type apiOpts struct {
 	api, key, project string
@@ -41,8 +41,9 @@ func newAPIFlags(name string, o *apiOpts) *flag.FlagSet {
 }
 
 func (o *apiOpts) base() (string, error) {
-	if o.api == "" || o.key == "" || o.project == "" {
-		return "", errors.New("--api, --key and --project are required (or $WT_API_URL, $WT_TOKEN, $WT_PROJECT, or wtctl login)")
+	o.api = orDefaultAPI(o.api)
+	if o.key == "" || o.project == "" {
+		return "", errors.New("--key and --project are required (or $WT_TOKEN, $WT_PROJECT, or wtctl login); --api defaults to $WT_API_URL, then " + defaultAPI)
 	}
 	return strings.TrimRight(o.api, "/") + "/v1/projects/" + url.PathEscape(o.project), nil
 }
@@ -102,6 +103,16 @@ func listPages(ctx context.Context, u, key string, max int) ([]map[string]any, e
 		}
 		cursor = *page.Cursor
 	}
+}
+
+// listAll GETs a {data} list of a route that is not paginated. It sends no ?limit=: such a route
+// answers 400 to a parameter it does not know (oncall/who, checkins).
+func listAll(ctx context.Context, u, key string) ([]map[string]any, error) {
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	err := call(ctx, http.MethodGet, u, key, nil, &page)
+	return page.Data, err
 }
 
 func issuesMain(ctx context.Context, args []string, out io.Writer) error {
@@ -271,7 +282,7 @@ func checkinsMain(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rows, err := listPages(ctx, base+"/checkins", o.key, 5000)
+	rows, err := listAll(ctx, base+"/checkins", o.key)
 	if err != nil {
 		return err
 	}
