@@ -40,6 +40,8 @@ func (c *Client) checkSchemas(ctx context.Context, out []Change) error {
 // doc resolves its `$ref`s. References to other objects are taken out unresolved (their ids may
 // not exist yet), and the fields they fill are not required.
 func (c *Client) bodyProblems(k *Kind, name string, docSpec map[string]any, update bool, schema, doc map[string]any) []string {
+	skip := map[string]bool{} // a reference to a resource created in this run has no id yet
+	sigilKeys(docSpec, skip)
 	spec, err := c.resolveRefs(k, localSpec(k, docSpec), false)
 	if err != nil {
 		return nil // Plan reports reference errors itself
@@ -60,7 +62,6 @@ func (c *Client) bodyProblems(k *Kind, name string, docSpec map[string]any, upda
 	if b, err := json.Marshal(body); err == nil {
 		_ = json.Unmarshal(b, &norm)
 	}
-	skip := map[string]bool{} // a reference to a resource created in this run has no id yet
 	for _, r := range k.Refs {
 		skip[r.to()[strings.LastIndex(r.to(), ".")+1:]] = true
 	}
@@ -347,4 +348,23 @@ func joinPath(path, f string) string {
 		return f
 	}
 	return path + "." + f
+}
+
+// sigilKeys adds every key whose value is a `$alias:Name` reference: unresolved, its field is
+// dropped from the body, so the schema must not call it missing.
+func sigilKeys(v any, into map[string]bool) {
+	switch t := v.(type) {
+	case []any:
+		for _, el := range t {
+			sigilKeys(el, into)
+		}
+	case map[string]any:
+		for key, el := range t {
+			if _, ok := parseSigil(el); ok {
+				into[key] = true
+			} else {
+				sigilKeys(el, into)
+			}
+		}
+	}
 }

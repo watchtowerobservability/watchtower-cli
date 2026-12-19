@@ -45,7 +45,10 @@ func MarshalFile(docs []Doc) ([]byte, error) {
 			sections[SectionName(kind)] = list[0].Spec
 			continue
 		}
-		def := commonFields(list)
+		var def map[string]any
+		if sectionKind(SectionName(kind)) != "" { // StatusPage is sugar, not a kind: `defaults:` rejects it
+			def = commonFields(list)
+		}
 		if len(def) > 0 {
 			defaults[SectionName(kind)] = def
 		}

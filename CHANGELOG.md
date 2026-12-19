@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1 (2026-12-19)
+
+- `validate` no longer calls a field "required" when the export wrote it as a `$user:` / `$monitor:` reference (schedule `owner`, routing matcher `value`).
+- `export --as-file` no longer writes `defaults.statusPages`, which `validate` and `plan` rejected.
+
 ## 0.13.0 (2026-12-19)
 - Kind `MonitorDefaults` (`match: {name, nameGlob, managedBy, service}`, `set`, `overrides`): defaults for existing and future SDK-created check-in monitors; `set.notify.receiver` names a Receiver; `matched` is read-only.
 - `StatusPage` components take `forEach: {monitors: {tag: {k: v}}}` with `{{monitor.name}}` / `{{monitor.tags.<key>}}`: every monitor whose `config.tags` match is on the page at the next apply.
