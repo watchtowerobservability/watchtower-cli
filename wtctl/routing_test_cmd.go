@@ -55,6 +55,9 @@ func routingTest(ctx context.Context, args []string, out io.Writer) error {
 			who = "none: " + m.Hint
 		}
 		fmt.Fprintf(out, "route %s -> receiver %s\n", m.RouteID, who)
+		if len(m.Path) > 0 { // why: the routes that matched on the way down
+			fmt.Fprintf(out, "  via %s\n", strings.Join(m.Path, " -> "))
+		}
 	}
 	return nil
 }

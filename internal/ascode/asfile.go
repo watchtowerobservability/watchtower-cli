@@ -225,7 +225,7 @@ func keyRank(key string, top bool) (int, int) {
 		}
 	}
 	if top {
-		if kind := sectionKinds[key]; kind != "" {
+		if kind := sectionKind(key); kind != "" {
 			return 1, kindRank(kind)
 		}
 	}

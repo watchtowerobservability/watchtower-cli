@@ -123,11 +123,19 @@ func doctorMain(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print {\"checks\":[...],\"ok\":bool} instead of text")
 	rt := fs.Bool("runtime", runtimeDetected(), "check this app/container: SDK version, preload, keys, ingest, clock, last flush (default on when ./node_modules has the SDK or $WT_INGEST_KEY is set)")
+	api := fs.String("api", "", "API base URL (default $WT_API, $WT_API_URL)")
+	key := fs.String("key", "", "API key (default $WT_API_KEY)")
+	prj := fs.String("project", "", "project id: also run the project checks of `wtctl health` (default $WT_PROJECT)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	for env, v := range map[string]string{"WT_API": *api, "WT_API_KEY": *key, "WT_PROJECT": *prj} {
+		if v != "" { // B5: the global flags, read by the checks through the environment
+			_ = os.Setenv(env, v)
+		}
+	}
 	diagRuntime = *rt
-	return runDiagnostics(ctx, out, *asJSON, "error", false)
+	return runDiagnostics(ctx, out, *asJSON, "error", *prj != "")
 }
 
 // diagRuntime adds the runtime checks to `wtctl doctor`; the API checks then run only when an API URL is set.

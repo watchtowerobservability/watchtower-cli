@@ -132,6 +132,7 @@ var Kinds = []*Kind{
 		Refs: []Ref{{From: "receiver", To: "receiver_id", Kind: "Receiver"}}},
 	{Name: "Silence", Path: "silences", Key: "comment"}, // a silence has no name: its comment is the identity
 	{Name: "Monitor", Path: "monitors", Extras: []string{"slo"}, ExportOmit: []string{"last_run_at", "rule_id"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
+	monitorDefaultsKind,
 	{Name: "Slo", Path: "slos", Refs: []Ref{
 		{From: "env", To: "env_id", Kind: "Environment"},
 		{From: "sli.availability.monitor", Kind: "Monitor"},

@@ -115,6 +115,7 @@ func ExportDoc(k *Kind, name string, body map[string]any) Doc {
 			}
 		}
 	}
+	sealedSecrets(k, name, body, spec)
 	return Doc{APIVersion: APIVersion, Kind: k.Name, Metadata: Metadata{Name: name}, Spec: spec}
 }
 
@@ -184,9 +185,9 @@ func (c *Client) nameRefs(ctx context.Context, k *Kind, spec map[string]any, cac
 			}
 		}
 	}
-	namedIDs(spec, func(kind, id string) string {
+	byID := func(kind, id string) string {
 		if cache[kind] == nil {
-			items, err := c.List(ctx, ByKind(kind))
+			items, err := c.List(ctx, refKind(kind))
 			if err != nil {
 				cache[kind] = map[string]string{} // shortcut: a kind the key cannot list keeps its ids, export still succeeds
 				return ""
@@ -197,6 +198,8 @@ func (c *Client) nameRefs(ctx context.Context, k *Kind, spec map[string]any, cac
 			}
 		}
 		return cache[kind][id]
-	})
+	}
+	namedIDs(spec, byID)
+	idRefs(spec, byID)
 	return nil
 }

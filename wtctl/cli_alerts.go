@@ -85,51 +85,9 @@ func alertsMain(ctx context.Context, args []string, out io.Writer) error {
 		_, err = fmt.Fprintf(out, "test notification %v sent to %s\n", v["notification_id"], *recv)
 		return err
 	case "backtest":
-		since := daysDur(24 * time.Hour)
-		fs.Var(&since, "since", "how far back to replay the rule (30m, 24h, 7d)")
-		pos, base, err := parseSub(fs, &o, args[1:], 1)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		id, _, err := findRule(ctx, base, o.key, pos[0])
-		if err != nil {
-			// a digest is a report schedule, not a rule: preview what it would send
-			if done, perr := digestPreview(ctx, base, o, pos[0], now.Add(-time.Duration(since)), now, out); done {
-				return perr
-			}
-			return err
-		}
-		var v map[string]any
-		body := map[string]any{"rule_id": id, "from": now.Add(-time.Duration(since)).Format(time.RFC3339), "to": now.Format(time.RFC3339)}
-		if err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v); err != nil {
-			return err
-		}
-		// a long range answers 202 with a job: poll it
-		for jid, _ := v["id"].(string); jid != "" && v["transitions"] == nil; {
-			switch v["status"] {
-			case "failure":
-				return fmt.Errorf("backtest failed: %v", v["error"])
-			case "success":
-				r, _ := v["result"].(map[string]any)
-				v = r
-				continue
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(2 * time.Second):
-			}
-			if err := call(ctx, http.MethodGet, base+"/alert-rules/backtest-jobs/"+url.PathEscape(jid), o.key, nil, &v); err != nil {
-				return err
-			}
-		}
-		if o.json {
-			return emitOne(out, v)
-		}
-		_, err = fmt.Fprintf(out, "%v evaluations, fired %v time(s) for %vs, ~%v notification(s)\n",
-			v["evaluations"], v["firing_count"], v["firing_seconds"], v["est_notifications"])
-		return err
+		return alertsBacktest(ctx, fs, &o, args[1:], out)
+	case "route":
+		return routingTest(ctx, args[1:], out) // F14: which receivers an alert with these labels reaches, and why
 	case "silence":
 		dur := fs.Duration("for", time.Hour, "how long")
 		reason := fs.String("reason", "", "why (required)")

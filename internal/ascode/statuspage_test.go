@@ -66,10 +66,11 @@ func TestExportFoldsStatusPage(t *testing.T) {
 	}
 	// and back: the folded page expands into the same routes
 	back, err := expandStatusPages(out[:2], []statusPage{{Name: "snap", Receiver: "status-snap", Components: []struct {
-		Monitor string `yaml:"monitor"`
-		Name    string `yaml:"name"`
-		Label   string `yaml:"label"`
-		Group   string `yaml:"group"`
+		Monitor string         `yaml:"monitor"`
+		ForEach map[string]any `yaml:"forEach"`
+		Name    string         `yaml:"name"`
+		Label   string         `yaml:"label"`
+		Group   string         `yaml:"group"`
 	}{{Monitor: "web"}}}})
 	if err != nil || len(back[1].Spec["routes"].([]any)) != 3 {
 		t.Fatalf("%v %+v", err, back)

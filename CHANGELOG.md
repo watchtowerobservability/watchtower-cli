@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.13.0 (2026-12-19)
+- Kind `MonitorDefaults` (`match: {name, nameGlob, managedBy, service}`, `set`, `overrides`): defaults for existing and future SDK-created check-in monitors; `set.notify.receiver` names a Receiver; `matched` is read-only.
+- `StatusPage` components take `forEach: {monitors: {tag: {k: v}}}` with `{{monitor.name}}` / `{{monitor.tags.<key>}}`: every monitor whose `config.tags` match is on the page at the next apply.
+- `Dashboard` takes `fromTemplate: service-overview` + `service`.
+- `wtctl oncall who [--policy <name>]` (who would be paged now, by which contacts, which are disabled) and `wtctl oncall contacts enable <id>`.
+- `wtctl project create --ephemeral [--ttl 2h] --name <n>`: a scratch project (prints its id and a key once; deliveries are dry runs, no plan limit, deleted at its TTL); `wtctl project delete <id>`.
+- `wtctl plan --against-empty`: plans as if the project held nothing (every object a create, references resolved to the files' own objects); nothing is written.
+- `apply` sends one `X-WT-Apply-Id` per run and `--commit <sha>` as `X-WT-Commit`, and prints the apply id; `wtctl history [--limit n] [--json]` lists applies, `wtctl rollback <apply-id>` restores what one changed. `apply` is atomic by default: a failed write rolls the run back on the server (deletes included); `--continue-on-error` applies the rest and rolls nothing back.
+- `wtctl how "<symptom>"`: finds the setting or command behind a readiness item, managed rule, condition or symptom ("service is silent on purpose").
+- `export` writes a `secretRef` for every secret of a receiver whose secrets the API holds sealed (`secrets: {url: {secretRef: env:WT_RECEIVER_CROSSLY_OPS_DISCORD_URL}}`; keys per receiver kind, e.g. `status_page`: `provider`, `url`, `secret`). `plan` and `apply` stop with "secret not provided" before a create or update whose variable is unset; a sealed secret is never drift.
+- `export` writes no raw receiver, monitor, schedule, escalation-policy or user id: `notify.receiverRef`, `labels.monitorRef`, `scheduleRef`, `userRef` (users by email), and `$policy:Name` / `$user:a@b.c` / `$monitor:Name` in other id fields (`oncall_policy_id`, `owner`, `fallback`, routing matcher values). `plan` resolves them on any project or stops with "unresolved references". `auto-page:<policy>` receivers are skipped like `contact:` ones (Watchtower makes them).
+- `StatusPage` export: a status page is a `status_page` receiver plus its `monitor` routes (there is no `/status-page` endpoint); export folds them into a `StatusPage` with monitors by name and `all_alerts: false` when the page has no catch-all route.
+- Section names `apiKeys` and `ingestKeys` (were listed as `apiKeies`/`ingestKeies`, still accepted).
+- `wtctl doctor` takes `--api`, `--key` and `--project` (with `--project` it adds the project checks).
+- `wtctl secrets list|template -f <dir>` and `--secrets-file <KEY=VALUE file>` on `plan`/`apply`; values are never printed; `secrets list` exits 1 when one is missing.
+- `wtctl plan --format markdown|json`: a table per kind with changed fields and `--verify` results (`backtest: would have fired 3 times in 7d, limit 5: ok`).
+- `-f` repeats: later files merge over earlier ones by kind + name (JSON merge patch); `plan` marks the fields an overlay set with `(set by <file>)`.
+- `wtctl alerts backtest <rule|file.yaml> --window 7d` (a manifest's rules before they exist; fire times listed), `wtctl alerts route --labels k=v,...` (receivers and the routes on the way); `wtctl receivers test <name> --dry-run`.
+- Windows: the npm install says to run `wtctl` (`wt` is Windows Terminal); `wtctl completion powershell` completes the newer commands; `wtctl --help` ends with the exit codes per command.
+
 ## 0.12.2 (2026-12-19)
 - `export --as-file` then `plan` against the same project shows 0 changes: `defaults:` factors a field only when every object of the kind has it, and nested maps (`labels`, `condition`) key by key, so no object gains a label or threshold it never had.
 - An ownership-only difference (`managed_by: sdk` or `watchtower:*`) is no longer a change: objects are adopted only when apply writes a real field change, or with an explicit `--source` (printed as `(ownership change only)`).

@@ -21,18 +21,30 @@ import (
 // incident on the page). Each check returns problems; an empty list is a pass.
 
 // VerifyBefore runs the scrub-preview assertions and the backtests of new or changed rules; nothing is written.
+// Each step's results, passed or not, go to its Verify (F11: shown per object by `plan --format`).
 func (c *Client) VerifyBefore(ctx context.Context, plan []Change) []string {
 	var probs []string
-	for _, ch := range plan {
+	for i := range plan {
+		ch := &plan[i]
 		if ch.doc == nil {
 			continue
 		}
 		switch ch.Kind {
 		case "IssueSettings":
-			probs = append(probs, c.scrubAsserts(ctx, ch.doc.Spec)...)
+			p := c.scrubAsserts(ctx, ch.doc.Spec)
+			probs = append(probs, p...)
+			ch.Verify = append(ch.Verify, p...)
+			if _, has := ch.doc.Spec["assert"]; has && len(p) == 0 {
+				ch.Verify = append(ch.Verify, "scrubPreview: ok")
+			}
 		case "AlertRule":
 			if ch.Changed() {
-				probs = append(probs, c.backtest(ctx, ch)...)
+				note, p := c.backtest(ctx, *ch)
+				probs = append(probs, p...)
+				ch.Verify = append(ch.Verify, p...)
+				if note != "" && len(p) == 0 {
+					ch.Verify = append(ch.Verify, note)
+				}
 			}
 		}
 	}
@@ -99,10 +111,11 @@ func window(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
-func (c *Client) backtest(ctx context.Context, ch Change) []string {
+// backtest returns the passing result ("would have fired 3 times in 7d, limit 5: ok") or problems.
+func (c *Client) backtest(ctx context.Context, ch Change) (string, []string) {
 	bt, _ := ch.doc.Spec["backtest"].(map[string]any)
 	if bt == nil {
-		return nil
+		return "", nil
 	}
 	where := "AlertRule/" + ch.Name + " backtest"
 	ws, _ := bt["window"].(string)
@@ -111,7 +124,7 @@ func (c *Client) backtest(ctx context.Context, ch Change) []string {
 	}
 	win, err := window(ws)
 	if err != nil || win <= 0 {
-		return []string{fmt.Sprintf("%s: window %q: want e.g. 7d or 12h", where, ws)}
+		return "", []string{fmt.Sprintf("%s: window %q: want e.g. 7d or 12h", where, ws)}
 	}
 	maxF, ok := bt["maxFires"].(float64)
 	if !ok {
@@ -120,15 +133,15 @@ func (c *Client) backtest(ctx context.Context, ch Change) []string {
 		}
 	}
 	if !ok {
-		return []string{where + ": maxFires (a number) is required"}
+		return "", []string{where + ": maxFires (a number) is required"}
 	}
 	k := ByKind("AlertRule")
 	spec, err := c.resolveRefs(k, localSpec(k, ch.doc.Spec), false)
 	if err != nil {
-		return []string{fmt.Sprintf("%s: %v", where, err)}
+		return "", []string{fmt.Sprintf("%s: %v", where, err)}
 	}
 	if spec["fromTemplate"] != nil {
-		return []string{where + ": skipped for a fromTemplate rule until it exists (backtest the created rule)"}
+		return "backtest skipped for a fromTemplate rule until it exists", nil
 	}
 	to := time.Now().UTC()
 	body := map[string]any{"rule": withName(k, ch.Name, spec), "from": to.Add(-win).Format(time.RFC3339), "to": to.Format(time.RFC3339)}
@@ -137,12 +150,29 @@ func (c *Client) backtest(ctx context.Context, ch Change) []string {
 		Incomplete  bool `json:"incomplete"`
 	}
 	if err := c.do(ctx, http.MethodPost, "alert-rules:backtest", body, &out); err != nil {
-		return []string{fmt.Sprintf("%s: %v", where, err)}
+		return "", []string{fmt.Sprintf("%s: %v", where, err)}
 	}
 	if float64(out.FiringCount) > maxF {
-		return []string{fmt.Sprintf("%s: would have fired %d times in %s (maxFires %v)", where, out.FiringCount, ws, maxF)}
+		return "", []string{fmt.Sprintf("%s: would have fired %d times in %s, limit %v: over", where, out.FiringCount, ws, maxF)}
 	}
-	return nil
+	return fmt.Sprintf("backtest: would have fired %d times in %s, limit %v: ok", out.FiringCount, ws, maxF), nil
+}
+
+// RuleBody is the API body of a planned AlertRule, references resolved (F14: `wtctl alerts
+// backtest <file>` replays a rule before it exists).
+func (c *Client) RuleBody(ch Change) (map[string]any, error) {
+	k := ByKind("AlertRule")
+	if ch.doc == nil || ch.Kind != k.Name {
+		return nil, fmt.Errorf("%s/%s is not an AlertRule manifest", ch.Kind, ch.Name)
+	}
+	spec, err := c.resolveRefs(k, localSpec(k, ch.doc.Spec), true)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range k.Extras {
+		delete(spec, f)
+	}
+	return withName(k, ch.Name, spec), nil
 }
 
 // VerifyReceivers sends a dry-run test through every created or updated receiver (nothing is

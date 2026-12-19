@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const projectUsage = `usage: wtctl project create --ephemeral [--ttl 2h] --name <name> [--slug s] [--org org_...]   (scratch project: deleted at its TTL, notifications are dry runs, prints its id and a key once)
+       wtctl project delete <prj_...>
+       (both take --json and --api --key, or $WT_API_URL $WT_TOKEN/$WT_API_KEY; --org defaults to $WT_ORG, else the key's org)`
+
+// projectMain is `wtctl project create|delete`: POST /v1/orgs/{org}/projects, DELETE /v1/projects/{prj}.
+func projectMain(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(projectUsage)
+	}
+	var o apiOpts
+	fs := newAPIFlags("project "+args[0], &o)
+	switch args[0] {
+	case "create":
+		ephemeral := fs.Bool("ephemeral", false, "scratch project (required: only scratch projects are created here)")
+		ttl := fs.Duration("ttl", 2*time.Hour, "lifetime of the scratch project (5m to 168h)")
+		name := fs.String("name", "", "project name")
+		slug := fs.String("slug", "", "project slug; default from the name")
+		org := fs.String("org", os.Getenv("WT_ORG"), "org id; default $WT_ORG, else the key's org")
+		pos, err := parseInterleaved(fs, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) != 0 || *name == "" || !*ephemeral {
+			return errors.New(projectUsage)
+		}
+		return projectCreate(ctx, out, &o, *org, scratchBody(*name, *slug, *ttl))
+	case "delete":
+		pos, err := parseInterleaved(fs, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 || o.api == "" || o.key == "" {
+			return errors.New(projectUsage)
+		}
+		u := strings.TrimRight(o.api, "/") + "/v1/projects/" + url.PathEscape(pos[0])
+		if err := call(ctx, "DELETE", u, o.key, nil, nil); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "deleted %s\n", pos[0])
+		return err
+	}
+	return errors.New(projectUsage)
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9-]+`)
+
+// scratchBody is the create request: the slug is the name's, made unique per run.
+func scratchBody(name, slug string, ttl time.Duration) map[string]any {
+	if slug == "" {
+		slug = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
+		if len(slug) > 40 {
+			slug = slug[:40]
+		}
+		slug = fmt.Sprintf("%s-%x", slug, time.Now().Unix()&0xffffff)
+	}
+	return map[string]any{"name": name, "slug": slug, "ephemeral": true,
+		"ttl_s": int64(ttl / time.Second), "default_alerting": false}
+}
+
+func projectCreate(ctx context.Context, out io.Writer, o *apiOpts, org string, body map[string]any) error {
+	if o.api == "" || o.key == "" {
+		return errors.New(projectUsage)
+	}
+	api := strings.TrimRight(o.api, "/")
+	if org == "" {
+		var k struct {
+			OrgID string `json:"org_id"`
+		}
+		if err := call(ctx, "GET", api+"/v1/auth/key", o.key, nil, &k); err != nil || k.OrgID == "" {
+			return errors.New("--org is required (the key does not name its org)")
+		}
+		org = k.OrgID
+	}
+	var res struct {
+		ID        string `json:"id"`
+		Slug      string `json:"slug"`
+		Ephemeral struct {
+			ExpiresAt string `json:"expires_at"`
+			Token     string `json:"token"`
+		} `json:"ephemeral"`
+	}
+	if err := call(ctx, "POST", api+"/v1/orgs/"+url.PathEscape(org)+"/projects", o.key, body, &res); err != nil {
+		return err
+	}
+	if o.json {
+		return emitOne(out, res)
+	}
+	// the key is shown once: print it so the caller can export it
+	_, err := fmt.Fprintf(out, "project  %s (%s)\nexpires  %s\nkey      %s\n\nexport WT_PROJECT=%s WT_API_KEY=%s\n",
+		res.ID, res.Slug, res.Ephemeral.ExpiresAt, res.Ephemeral.Token, res.ID, res.Ephemeral.Token)
+	return err
+}

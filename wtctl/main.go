@@ -76,6 +76,9 @@ func main() {
 		"export":         exportMain,
 		"fmt":            fmtMain,
 		"validate":       validateMain,
+		"secrets":        secretsMain,
+		"history":        historyMain,
+		"rollback":       rollbackMain,
 		"schema":         schemaMain,
 		"completion":     completionMain,
 		"datasets":       datasetsMain,
@@ -92,12 +95,14 @@ func main() {
 		"license":        licenseMain,
 		"admin":          adminMain,
 		"org":            orgMain,
+		"project":        projectMain,
 		"loadtest":       loadtestMain,
 		"evals":          evalsMain,
 		"prompts":        promptsMain,
 		"manifest":       manifestMain,
 		"monitors":       monitorsMain,
 		"services":       servicesMain,
+		"how":            howMain,
 		"mail-transport": mailTransportMain,
 		"self-monitor":   selfMonitorMain,
 		"internal":       internalMain,
@@ -130,6 +135,7 @@ func main() {
 		"agents":         agentsMain,
 		"hosts":          hostsMain,
 		"receivers":      receiversMain,
+		"oncall":         oncallMain,
 		"checkins":       checkinsMain,
 		"keys":           keysMain,
 		"erase":          eraseMain,
@@ -228,7 +234,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "       "+migrateUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+shadowUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+completionUsage[len("usage: "):])
-	fmt.Fprintln(w, "       wtctl doctor [--json] [--runtime] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
+	fmt.Fprintln(w, "       wtctl doctor [--json] [--runtime] [--api <url>] [--key <key>] [--project <id>] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
 	fmt.Fprintln(w, "       wtctl config set log-level <glob> <level> --for 30m [--service s] | get | ls | unset <id>   (temporary SDK overrides)")
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(opsUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(keysUsage[len("usage: "):], "\n       ", "\n       "))
@@ -258,4 +264,12 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "       "+versionUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+provisionUsage[len("usage: "):])
 	fmt.Fprintln(w, "       wtctl gatus config --api <url> --key <key> --project <slug> --project-id <prj_...> [--env <e>]")
+	fmt.Fprintln(w, exitCodesHelp)
 }
+
+// exitCodesHelp documents the exit codes per command (F18).
+const exitCodesHelp = `exit codes: 0 success; 1 failure (an error, a failed check or test, a missing secret)
+  plan|diff --detailed-exitcode: 2 changes planned       release gate: 1 fail, 2 timeout or insufficient data
+  doctor|health: 1 a check failed (health --fail-on)     readiness: 1 not ready
+  secrets list: 1 a secretRef is not set                 validate|fmt --check: 1 invalid or unformatted
+  checks run|ci gate: 1 a check failed                   bad flag: 1 (usage printed); unknown command: 2; -h: 0`

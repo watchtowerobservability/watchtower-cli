@@ -34,11 +34,8 @@ func validateMain(_ context.Context, args []string, out io.Writer) error {
 	if o.file == "" {
 		return errors.New("-f <dir|file> is required")
 	}
-	docs, err := ascode.LoadDocs(o.file)
+	docs, _, err := o.load()
 	if err != nil {
-		return err
-	}
-	if docs, err = onlyKinds(docs, o.kinds); err != nil {
 		return err
 	}
 	if docs, err = ascode.Resolve(docs); err != nil {

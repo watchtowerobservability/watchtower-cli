@@ -36,6 +36,8 @@ async function get(url) {
   checkSum(bin, pin, name);
   const dest = path.join(__dirname, 'bin', `${tool}-bin${process.platform === 'win32' ? '.exe' : ''}`);
   fs.writeFileSync(dest, bin, { mode: 0o755 });
+  // F18: Windows Terminal owns `wt`; npm links every bin on every OS, so say which name to use.
+  if (process.platform === 'win32' && bins.wt) console.warn(`${tool}: on Windows run \`${tool}\` (\`wt\` is Windows Terminal's command; \`${tool} doctor\` checks which one your PATH finds)`);
 })().catch((e) => {
   console.error(`${tool} install failed: ${e.message}`);
   process.exit(1);

@@ -30,7 +30,10 @@ type Change struct {
 	Fields []string // "field: live -> wanted" lines for updates
 	// Checked: a dry run had the server validate this create (?dryRun=1).
 	Checked bool
-	Owner   string // A7: the live object's managed_by (sdk, watchtower:<feature>, config:<source>, ui, wtctl)
+	Owner   string   // A7: the live object's managed_by (sdk, watchtower:<feature>, config:<source>, ui, wtctl)
+	Verify  []string // --verify results for this object, passed and failed (F11)
+	// From names the overlay file that set each field (F12; set by the caller that merged -f files).
+	From map[string]string
 
 	doc  *Doc
 	live Item
@@ -58,6 +61,9 @@ func (c Change) String() string {
 // kinds that no manifest names are planned for deletion.
 func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, error) {
 	docs, err := orderDocs(docs)
+	if err == nil {
+		docs, err = c.resolveForEach(ctx, docs)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +74,10 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 	referenced := map[string]bool{} // reference safety: --prune never deletes what a manifest points at
 	load := func(k *Kind) error {
 		if live[k.Name] != nil {
+			return nil
+		}
+		if c.AgainstEmpty && k != userKind { // --against-empty: nothing is live (org members still are); references resolve to this plan's own objects
+			live[k.Name] = map[string]Item{}
 			return nil
 		}
 		items, err := c.List(ctx, k)
@@ -88,7 +98,7 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 		}
 		for _, t := range refTargets(k, d.Spec) { // the targets a reference may name must be known to resolve it
 			kn, _, _ := strings.Cut(t, "/")
-			if err := load(ByKind(kn)); err != nil {
+			if err := load(refKind(kn)); err != nil {
 				return nil, err
 			}
 		}
@@ -136,6 +146,11 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			ch.Op = OpNoop
 			if len(ch.Fields) > 0 {
 				ch.Op = OpUpdate
+			}
+		}
+		if c.RequireSecrets && (ch.Op == OpCreate || ch.Op == OpUpdate) { // B1: a write that needs a secret stops at plan time
+			if _, err := ExpandSecrets(k, d.Spec); err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", k.Name, d.Metadata.Name, err)
 			}
 		}
 		out = append(out, ch)
@@ -193,7 +208,15 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 	}
 	var j journal
 	res, err := c.apply(ctx, plan, dry, secrets, &j)
-	if err != nil && !dry {
+	switch {
+	case err == nil || dry || c.ContinueOnError:
+	case c.ApplyID != "": // atomic: the server undoes every write of this run, deletes included
+		if msg, rerr := c.RollbackApply(context.WithoutCancel(ctx), c.ApplyID); rerr == nil {
+			err = fmt.Errorf("%w\n%s", err, msg)
+		} else {
+			err = fmt.Errorf("%w\nserver rollback of apply %s failed (%v); %s", err, c.ApplyID, rerr, c.rollback(ctx, &j))
+		}
+	default:
 		err = fmt.Errorf("%w\n%s", err, c.rollback(ctx, &j))
 	}
 	return res, err
@@ -254,6 +277,7 @@ func (c *Client) rollback(ctx context.Context, j *journal) string {
 
 func (c *Client) apply(ctx context.Context, plan []Change, dry bool, secrets io.Writer, j *journal) ([]Change, error) {
 	res := make([]Change, 0, len(plan))
+	var failed []error  // --continue-on-error: writes that failed, the rest applied
 	var refused []error // dry run: what the server would refuse, all of it, before anything is written
 	for _, ch := range plan {
 		k := ByKind(ch.Kind)
@@ -289,6 +313,10 @@ func (c *Client) apply(ctx context.Context, plan []Change, dry bool, secrets io.
 			} else {
 				out, err = c.Create(ctx, k, ch.Name, spec)
 			}
+		}
+		if err != nil && c.ContinueOnError && !dry { // --continue-on-error: report it, go on with the rest
+			failed = append(failed, fmt.Errorf("%s %s/%s: %w", ch.Op, ch.Kind, ch.Name, err))
+			continue
 		}
 		if err != nil {
 			return res, fmt.Errorf("%s %s/%s: %w", ch.Op, ch.Kind, ch.Name, err)
@@ -343,7 +371,7 @@ func (c *Client) apply(ctx context.Context, plan []Change, dry bool, secrets io.
 	if len(refused) > 0 {
 		return res, errors.Join(refused...)
 	}
-	return res, nil
+	return res, errors.Join(failed...)
 }
 
 // ShowOnce prints the secrets of a create response to w; they are never stored or shown again.
@@ -570,7 +598,9 @@ func adoptable(o string) bool { return o == "sdk" || strings.HasPrefix(o, "watch
 // SystemObject is an object Watchtower creates itself and users may not edit: the notifier's
 // `contact:<kind>` receivers (push, email, sms, voice). Export skips them, validate and plan accept them.
 func SystemObject(kind, name string) bool {
-	return kind == "Receiver" && strings.HasPrefix(strings.ToLower(name), "contact:")
+	n := strings.ToLower(name)
+	// contact:<kind> (the notifier's) and auto-page:<policy id> (made per escalation policy by the catalog)
+	return kind == "Receiver" && (strings.HasPrefix(n, "contact:") || strings.HasPrefix(n, "auto-page:"))
 }
 
 // ManagedBy0 is the manager name wtctl sends in X-WT-Managed-By without --source.

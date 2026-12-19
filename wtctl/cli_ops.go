@@ -21,7 +21,7 @@ import (
 
 const opsUsage = `usage: wtctl issues ls [--status unresolved] [--query q] [--limit 50] | show <id> | resolve <id> [--in-release v|--next-release] | ignore <id> [--for 24h] [--count n]
        wtctl conditions ls [--kind k] [--state open|closed|all] [--condition-key k] [--owner o] [--severity s] [--attr k=v]... | close <key> [--resolution text] | close-all --key-prefix p [--resolution text]
-       wtctl alerts ls [--state firing] [--severity s] [--service s] [--receiver id] | rules   (route_warnings: deleted or disabled receivers) | test <rule> [--receiver id] | backtest <rule> [--since 24h] | silence <rule> --for 1h --reason text
+       wtctl alerts ls [--state firing] [--severity s] [--service s] [--receiver id] | rules   (route_warnings: deleted or disabled receivers) | test <rule> [--receiver id] | backtest <rule|file.yaml> [--window 7d] | route --labels k=v,... | silence <rule> --for 1h --reason text
        wtctl receivers ls | test <name|id> [--dry-run]
        wtctl checkins ls | timeline <name|slug|id> [--hours 24]
        (all take --json and --api --key --project, or $WT_API_URL $WT_TOKEN/$WT_API_KEY $WT_PROJECT)`

@@ -38,7 +38,15 @@ type Client struct {
 	// PruneUnmanaged lets Plan's prune delete live resources whose read DTO does not say they
 	// are managed by wtctl; otherwise those are left alone and listed in Unmanaged.
 	PruneUnmanaged bool
-	Unmanaged      []string // "Kind/name" kept by the last prune because no marker proved wtctl owns it
+	// RequireSecrets: Plan fails "secret not provided" for a create or update whose secretRef is unset (B1).
+	RequireSecrets bool
+	// AgainstEmpty: Plan treats the project as empty (F1 `plan --against-empty`); nothing is read or written.
+	AgainstEmpty bool
+	// ApplyID and Commit go with every write as X-WT-Apply-Id / X-WT-Commit, so the server records the
+	// run as one apply (history, rollback). ContinueOnError keeps going past a failed write and rolls nothing back.
+	ApplyID, Commit string
+	ContinueOnError bool
+	Unmanaged       []string // "Kind/name" kept by the last prune because no marker proved wtctl owns it
 
 	openapi      map[string]any // the API's OpenAPI document, fetched once per client for Plan's schema check
 	openapiTried bool
@@ -166,6 +174,13 @@ func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]stri
 	if err == nil && c.ManagedBy != "" {
 		req.Header.Set("X-WT-Managed-By", c.ManagedBy)
 	}
+	if err == nil && method != http.MethodGet {
+		for h, v := range map[string]string{"X-WT-Apply-Id": c.ApplyID, "X-WT-Commit": c.Commit} {
+			if v != "" {
+				req.Header.Set(h, v)
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -247,6 +262,9 @@ func (c *Client) List(ctx context.Context, k *Kind) (map[string]Item, error) {
 				continue // no as-code identity (an inhibition rule made in the UI)
 			}
 			ref, _ := b["id"].(string)
+			if ref == "" {
+				ref, _ = b["user_id"].(string) // an org member
+			}
 			if k.ByName || ref == "" { // a time interval's name is its id
 				ref = name
 			}

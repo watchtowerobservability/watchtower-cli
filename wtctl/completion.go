@@ -10,7 +10,7 @@ import (
 const completionUsage = "usage: wtctl completion bash|zsh|fish|powershell"
 
 // topCommands is sorted.
-var topCommands = []string{"apply", "checks", "completion", "config", "context", "dashboards", "debug-files", "diff", "export", "fmt", "gatus", "gen", "health", "login", "logout", "logs", "mail-transport", "manifest", "monitors", "pipeline", "profile", "query", "receivers", "release", "routing", "rules", "schema", "security", "self-update", "send-test", "sourcemaps", "spans", "tests", "validate", "version", "whoami"}
+var topCommands = []string{"alerts", "apply", "checks", "completion", "config", "context", "dashboards", "debug-files", "diff", "doctor", "export", "fmt", "gatus", "gen", "health", "history", "login", "logout", "logs", "mail-transport", "manifest", "monitors", "pipeline", "plan", "profile", "query", "readiness", "receivers", "release", "rollback", "routing", "rules", "schema", "secrets", "security", "self-update", "send-test", "sourcemaps", "spans", "status", "tests", "validate", "version", "whoami"}
 
 // completionMain prints a shell completion script for the top-level commands.
 func completionMain(_ context.Context, args []string, out io.Writer) error {

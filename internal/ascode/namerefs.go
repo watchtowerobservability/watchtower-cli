@@ -18,7 +18,12 @@ var refAliases = map[string]string{
 	"service":  "ServiceCatalog",
 	"env":      "Environment",
 	"rule":     "AlertRule",
+	"user":     "User", // an org member, named by email (B2: user ids differ per org)
 }
+
+// bareAliases: a `<alias>Ref` key the kind does not declare reads back as the field `<alias>` (an
+// alert rule's `notify.receiverRef`), not as `<alias>_id`.
+var bareAliases = map[string]bool{"receiver": true, "monitor": true, "schedule": true, "user": true}
 
 var sigil = regexp.MustCompile(`^\$([a-z]+):(.+)$`)
 
@@ -98,6 +103,8 @@ func rewriteRefKeys(v any, leaves map[string]string) error {
 			delete(t, key)
 			if leaf := leaves[kind]; leaf != "" {
 				t[leaf] = name
+			} else if bareAliases[alias] {
+				t[alias] = "$" + alias + ":" + name
 			} else {
 				t[alias+"_id"] = "$" + alias + ":" + name
 			}
@@ -203,7 +210,9 @@ func namedIDs(spec map[string]any, byID func(kind, id string) string) {
 		}
 		alias, ok := strings.CutSuffix(key, "_id")
 		if s, _ := v.(string); ok && refAliases[alias] != "" && s != "" {
-			if n := byID(refAliases[alias], s); n != "" {
+			if n := byID(refAliases[alias], s); n != "" && bareAliases[alias] {
+				spec[key] = "$" + alias + ":" + n // `receiverRef` would read back as `receiver`
+			} else if n != "" {
 				delete(spec, key)
 				spec[alias+"Ref"] = n
 			}

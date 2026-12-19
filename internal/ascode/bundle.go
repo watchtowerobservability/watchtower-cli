@@ -47,7 +47,7 @@ func plural(s string) string {
 	switch {
 	case strings.HasSuffix(s, "s"):
 		return s
-	case strings.HasSuffix(s, "y"):
+	case strings.HasSuffix(s, "y") && !strings.ContainsRune("aeiou", rune(s[len(s)-2])):
 		return s[:len(s)-1] + "ies"
 	}
 	return s + "s"
@@ -70,7 +70,16 @@ func PartKind(part string) string {
 	if k := partAliases[part]; k != "" {
 		return k
 	}
-	return sectionKinds[part]
+	return sectionKind(part)
+}
+
+// sectionKind is the kind of a section name; the names 0.12 and older derived wrongly (apiKeies,
+// ingestKeies) are still accepted, never listed (B4).
+func sectionKind(s string) string {
+	if fixed, ok := strings.CutSuffix(s, "eies"); ok {
+		s = fixed + "eys"
+	}
+	return sectionKinds[s]
 }
 
 // SectionNames lists every section name a watchtower.yaml accepts, sorted (for error messages and docs).
@@ -121,7 +130,7 @@ func expandBundle(n *yaml.Node) (docs []Doc, ok bool, err error) {
 		if key == "version" || key == "apiVersion" || key == "defaults" || key == "generate" || Ignored(key) {
 			continue
 		}
-		kind := sectionKinds[key]
+		kind := sectionKind(key)
 		if kind == "" {
 			return nil, false, fmt.Errorf("unknown section %q (valid sections: %s; or the kinds: %s)",
 				key, strings.Join(shortSections(), ", "), strings.Join(KindNames(), ", "))
@@ -259,7 +268,7 @@ func bundleDefaults(v any) (map[string]map[string]any, error) {
 		return nil, fmt.Errorf("defaults must map a section or kind to an object")
 	}
 	for key, d := range m {
-		kind := sectionKinds[key]
+		kind := sectionKind(key)
 		dm, isMap := d.(map[string]any)
 		if kind == "" || !isMap {
 			return nil, fmt.Errorf("defaults.%s: must be a known section or kind (%s) mapping to an object", key, strings.Join(shortSections(), ", "))
@@ -312,7 +321,7 @@ func generate(v any, services []map[string]any) ([]generated, error) {
 	for i, e := range list {
 		g, _ := e.(map[string]any)
 		kindName, _ := g["kind"].(string)
-		kind := sectionKinds[kindName]
+		kind := sectionKind(kindName)
 		tmpl, okT := g["template"].(map[string]any)
 		if kind == "" || !okT {
 			return nil, fmt.Errorf("generate[%d]: needs kind (a kind or section name) and a template object", i)

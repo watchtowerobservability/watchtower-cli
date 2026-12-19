@@ -22,12 +22,15 @@ type statusPage struct {
 	URL      string `yaml:"url"`   // ${ENV} ref; default ${WT_STATUSPAGE_<NAME>_URL}
 	Secret   string `yaml:"secret"`
 	// Receiver names an existing status_page Receiver (the incident webhook) instead of creating status-<name>.
-	Receiver   string `yaml:"receiver"`
+	Receiver string `yaml:"receiver"`
+	// AllAlerts false: the page sees only its components' alerts (no catch-all route); default true.
+	AllAlerts  *bool `yaml:"all_alerts"`
 	Components []struct {
-		Monitor string `yaml:"monitor"`
-		Name    string `yaml:"name"`  // the component on the page (Forumulate maps the monitor label to it)
-		Label   string `yaml:"label"` // older spelling of name
-		Group   string `yaml:"group"` // informational: the page groups components itself
+		Monitor string         `yaml:"monitor"`
+		ForEach map[string]any `yaml:"forEach"` // {monitors: {tag: {k: v}}}: every tagged monitor (statuspage_foreach.go)
+		Name    string         `yaml:"name"`    // the component on the page (Forumulate maps the monitor label to it)
+		Label   string         `yaml:"label"`   // older spelling of name
+		Group   string         `yaml:"group"`   // informational: the page groups components itself
 	} `yaml:"components"`
 }
 
@@ -127,12 +130,26 @@ func expandStatusPages(docs []Doc, pages []statusPage) ([]Doc, error) {
 					"provider": "${" + env + "_PROVIDER}", "url": ref(p.URL, "_URL"), "secret": ref(p.Secret, "_SECRET")}}})
 		}
 		for _, c := range p.Components {
+			if c.ForEach != nil {
+				r, err := forEachRoute(c.ForEach, []string{c.Name, c.Label, c.Group}, name)
+				if err != nil {
+					return nil, fmt.Errorf("StatusPage %s: %w", p.Name, err)
+				}
+				routes = append(routes, r)
+				continue
+			}
 			if c.Monitor == "" {
 				return nil, fmt.Errorf("StatusPage %s: a component needs a monitor", p.Name)
 			}
-			routes = append(routes, map[string]any{"matchers": []any{map[string]any{"name": "monitor", "op": "eq", "value": c.Monitor}}, "receiver": name, "continue": true})
+			mon := c.Monitor
+			if !strings.HasPrefix(mon, "mon_") { // alerts carry the monitor id: a name resolves at plan time
+				mon = "$monitor:" + mon
+			}
+			routes = append(routes, map[string]any{"matchers": []any{map[string]any{"name": "monitor", "op": "eq", "value": mon}}, "receiver": name, "continue": true})
 		}
-		routes = append(routes, map[string]any{"matchers": []any{}, "receiver": name, "continue": true})
+		if p.AllAlerts == nil || *p.AllAlerts {
+			routes = append(routes, map[string]any{"matchers": []any{}, "receiver": name, "continue": true})
+		}
 		if root == "" {
 			root = name
 		}
@@ -184,6 +201,7 @@ func foldStatusPages(docs []Doc) []Doc {
 			continue
 		}
 		var comps []any
+		all := false
 		kept := routes[:0:0]
 		for _, r := range routes {
 			m, _ := r.(map[string]any)
@@ -191,6 +209,7 @@ func foldStatusPages(docs []Doc) []Doc {
 				if mon != "" {
 					comps = append(comps, map[string]any{"monitor": mon})
 				}
+				all = all || mon == ""
 				continue
 			}
 			kept = append(kept, r)
@@ -201,7 +220,7 @@ func foldStatusPages(docs []Doc) []Doc {
 		routes = kept
 		pages = append(pages, Doc{APIVersion: APIVersion, Kind: "StatusPage",
 			Metadata: Metadata{Name: strings.TrimPrefix(d.Metadata.Name, "status-")},
-			Spec:     map[string]any{"receiver": d.Metadata.Name, "components": comps}})
+			Spec:     map[string]any{"receiver": d.Metadata.Name, "components": comps, "all_alerts": all}})
 	}
 	if len(pages) == 0 {
 		return docs
@@ -218,7 +237,7 @@ func pageRoute(route map[string]any, receiver string) (string, bool) {
 	}
 	for f, v := range route {
 		empty := v == nil || v == false || v == "" || fmt.Sprint(v) == "[]" || fmt.Sprint(v) == "map[]"
-		if f != "receiver" && f != "continue" && f != "matchers" && !empty {
+		if f != "receiver" && f != "continue" && f != "matchers" && f != "id" && !empty { // id: the live route's own
 			return "", false
 		}
 	}
@@ -229,7 +248,7 @@ func pageRoute(route map[string]any, receiver string) (string, bool) {
 	case 1:
 		m, _ := ms[0].(map[string]any)
 		if v, _ := m["value"].(string); m["name"] == "monitor" && (m["op"] == "eq" || m["op"] == nil) && v != "" {
-			return v, true
+			return strings.TrimPrefix(v, "$monitor:"), true // export names the monitor (B3)
 		}
 	}
 	return "", false
