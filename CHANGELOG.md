@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.4 (2026-12-19)
+
+- `export` writes no route ids: the child routes of the routing tree no longer carry their `rte_…` ids (an update keeps the ids the project's routes already have).
+- `plan --summary` counts StatusPage objects like `export` and `validate` do, so the three totals agree.
+
 ## 0.13.3 (2026-12-19)
 
 - `export` no longer writes `owner: null` on escalation policies and schedules. The server fills the owner with the caller, so applying the export into a new project planned as one change forever.

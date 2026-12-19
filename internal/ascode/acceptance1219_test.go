@@ -164,8 +164,8 @@ func TestExportOmitsTheProjectsOwnIDs(t *testing.T) {
 }
 
 func TestPlanCounts(t *testing.T) {
-	got := ascode.Counts([]ascode.Change{{Op: ascode.OpCreate, Kind: "Monitor"}, {Op: ascode.OpNoop, Kind: "Monitor"}, {Op: ascode.OpUpdate, Kind: "Slo"}})
-	if got != "Monitor +1 ~0 -0 =1\nSlo +0 ~1 -0 =0\n3 object(s), 2 change(s)\n" {
+	got := ascode.Counts([]ascode.Change{{Op: ascode.OpCreate, Kind: "Monitor"}, {Op: ascode.OpNoop, Kind: "Monitor"}, {Op: ascode.OpUpdate, Kind: "Slo"}}, 2)
+	if got != "Monitor +1 ~0 -0 =1\nSlo +0 ~1 -0 =0\nStatusPage 2 (planned as its receiver and routes above)\n5 object(s), 2 change(s)\n" {
 		t.Fatalf("counts = %q", got)
 	}
 }

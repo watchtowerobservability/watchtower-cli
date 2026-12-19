@@ -98,6 +98,9 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 			if !k.Org {
 				dropValues(d.Spec, own)
 			}
+			if k.Name == "Routing" {
+				dropRouteIDs(d.Spec["routes"])
+			}
 			if err := c.nameRefs(ctx, k, d.Spec, names); err != nil {
 				return nil, err
 			}

@@ -513,8 +513,10 @@ func Summary(plan []Change) string {
 	return sb.String()
 }
 
-// Counts is Summary without the objects: one line per kind and the total (`plan --summary`).
-func Counts(plan []Change) string {
+// Counts is Summary without the objects: one line per kind and the total (`plan --summary`). pages
+// is the number of StatusPage objects of the files: each is planned as its receiver and routes, and
+// counted here once more, so the total is the one `export` and `validate` print.
+func Counts(plan []Change, pages int) string {
 	var sb strings.Builder
 	var order []string
 	n := map[string]map[string]int{}
@@ -527,7 +529,10 @@ func Counts(plan []Change) string {
 	for _, k := range order {
 		fmt.Fprintf(&sb, "%s +%d ~%d -%d =%d\n", k, n[k][OpCreate], n[k][OpUpdate]+n[k][OpApply], n[k][OpDelete], n[k][OpNoop])
 	}
-	fmt.Fprintf(&sb, "%d object(s), %d change(s)\n", len(plan), Count(plan))
+	if pages > 0 {
+		fmt.Fprintf(&sb, "StatusPage %d (planned as its receiver and routes above)\n", pages)
+	}
+	fmt.Fprintf(&sb, "%d object(s), %d change(s)\n", len(plan)+pages, Count(plan))
 	return sb.String()
 }
 

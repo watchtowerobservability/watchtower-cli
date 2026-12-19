@@ -35,7 +35,7 @@ func planMain(ctx context.Context, args []string, out io.Writer) error {
 	}
 	switch *format {
 	case "summary":
-		fmt.Fprint(out, ascode.Counts(plan))
+		fmt.Fprint(out, ascode.Counts(plan, ascode.CountStatusPages(o.file)))
 	case "json":
 		if err := planJSON(out, plan); err != nil {
 			return err

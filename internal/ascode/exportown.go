@@ -80,4 +80,35 @@ func ownRoot(k *Kind, spec, live map[string]any) {
 	if id, ok := live["id"]; ok {
 		spec["id"] = id
 	}
+	keepRouteIDs(spec["routes"], live["routes"])
+}
+
+// dropRouteIDs takes the server's ids off the child routes of an exported Routing tree: they name
+// routes of the exporting project, and an export holds no raw ids.
+func dropRouteIDs(routes any) {
+	list, _ := routes.([]any)
+	for _, r := range list {
+		if m, ok := r.(map[string]any); ok {
+			delete(m, "id")
+			dropRouteIDs(m["routes"])
+		}
+	}
+}
+
+// keepRouteIDs gives each route of the manifest the id of the live route in the same place, so an
+// update keeps the ids the project's routes already have (the manifest carries none).
+func keepRouteIDs(spec, live any) {
+	sl, _ := spec.([]any)
+	ll, _ := live.([]any)
+	for i := 0; i < len(sl) && i < len(ll); i++ {
+		sm, ok1 := sl[i].(map[string]any)
+		lm, ok2 := ll[i].(map[string]any)
+		if !ok1 || !ok2 {
+			continue
+		}
+		if _, has := sm["id"]; !has && lm["id"] != nil {
+			sm["id"] = lm["id"]
+		}
+		keepRouteIDs(sm["routes"], lm["routes"])
+	}
 }
