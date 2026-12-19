@@ -104,6 +104,8 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 		it, ok := live[k.Name][key]
 		ch := Change{Kind: k.Name, Name: d.Metadata.Name, doc: d, live: it, Owner: owner(it.Body)}
 		switch {
+		case SystemObject(k.Name, d.Metadata.Name):
+			ch.Op = OpNoop // Watchtower makes it and refuses edits
 		case k.NoList:
 			ch.Op = OpApply
 		case !ok:
@@ -122,8 +124,14 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			if k.Name == "Routing" {
 				ch.Fields = withRouteReceivers(ch.Fields, d.Spec)
 			}
-			if adoptable(ch.Owner) && c.ManagedBy != "" { // A7 adopt: config takes the fields it sets, nothing is recreated
-				ch.Fields = append(ch.Fields, "managed_by: "+ch.Owner+" -> "+c.ManagedBy+" (adopt)")
+			// A7 adopt: config takes the fields it sets, nothing is recreated. Only a real field change
+			// adopts, unless an explicit --source asks for the ownership change on its own.
+			if adoptable(ch.Owner) && c.ManagedBy != "" {
+				if len(ch.Fields) > 0 {
+					ch.Fields = append(ch.Fields, "managed_by: "+ch.Owner+" -> "+c.ManagedBy+" (adopt)")
+				} else if c.ManagedBy != ManagedBy0 {
+					ch.Fields = append(ch.Fields, "managed_by: "+ch.Owner+" -> "+c.ManagedBy+" (ownership change only)")
+				}
 			}
 			ch.Op = OpNoop
 			if len(ch.Fields) > 0 {
@@ -558,6 +566,12 @@ func (c *Client) owns(b map[string]any) bool {
 // adoptable owners are the SDK's and Watchtower's own objects: an apply takes them over (A7);
 // another config source's objects are shown with their owner and left to it.
 func adoptable(o string) bool { return o == "sdk" || strings.HasPrefix(o, "watchtower:") }
+
+// SystemObject is an object Watchtower creates itself and users may not edit: the notifier's
+// `contact:<kind>` receivers (push, email, sms, voice). Export skips them, validate and plan accept them.
+func SystemObject(kind, name string) bool {
+	return kind == "Receiver" && strings.HasPrefix(strings.ToLower(name), "contact:")
+}
 
 // ManagedBy0 is the manager name wtctl sends in X-WT-Managed-By without --source.
 const ManagedBy0 = "wtctl"

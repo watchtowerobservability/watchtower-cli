@@ -24,8 +24,8 @@ func SectionName(kind string) string {
 
 // MarshalFile renders manifests as one watchtower.yaml (`wtctl export --as-file`): sections in apply
 // order, entries sorted by name, and per kind a `defaults:` block holding, for each top-level field
-// every object sets, its most common value when at least two objects share it; objects keep only
-// what differs. Parsing the result gives back the same manifests.
+// every object sets (nested maps key by key), its most common value when at least two objects share
+// it; objects keep only what differs. Parsing the result gives back the same manifests.
 func MarshalFile(docs []Doc) ([]byte, error) {
 	byKind := map[string][]Doc{}
 	for _, d := range docs {
@@ -53,8 +53,10 @@ func MarshalFile(docs []Doc) ([]byte, error) {
 		for _, d := range list {
 			it := map[string]any{"name": d.Metadata.Name}
 			for f, v := range d.Spec {
-				if dv, ok := def[f]; !ok || !sameJSON(dv, v) {
+				if dv, ok := def[f]; !ok {
 					it[f] = v
+				} else if r, keep := strip(dv, v); keep {
+					it[f] = r
 				}
 			}
 			items = append(items, it)
@@ -86,37 +88,94 @@ func MarshalFile(docs []Doc) ([]byte, error) {
 	return yaml.Marshal(top)
 }
 
-// commonFields is the most common value of each top-level field all objects set, kept when two or
-// more objects share it. A field some object lacks is never a default (merging would add it).
+// commonFields is the shared default of each top-level field all objects set (see factor). A field
+// some object lacks is never a default: merging would add it.
 func commonFields(list []Doc) map[string]any {
-	out := map[string]any{}
 	if len(list) < 2 {
-		return out
+		return map[string]any{}
 	}
-	for f := range list[0].Spec {
-		count, vals := map[string]int{}, map[string]any{}
-		every := true
-		for _, d := range list {
-			v, ok := d.Spec[f]
-			if !ok {
-				every = false
-				break
-			}
-			b, _ := json.Marshal(v)
-			count[string(b)]++
-			vals[string(b)] = v
-		}
-		best, bestN := "", 1
-		for key, n := range count {
-			if n > bestN || (n == bestN && n > 1 && key < best) {
-				best, bestN = key, n
-			}
-		}
-		if every && best != "" {
-			out[f] = vals[best]
+	specs := make([]any, len(list))
+	for i, d := range list {
+		specs[i] = d.Spec
+	}
+	def, _ := factor(specs)
+	m, _ := def.(map[string]any)
+	if m == nil {
+		m = map[string]any{}
+	}
+	return m
+}
+
+// factor is the default for vals, one per object, that mergeDefaults turns back into each value
+// exactly. Maps are factored key by key (mergeDefaults merges them deeply), a key only when every map
+// has it; other values take the most common one shared by two or more objects. ok is false when
+// nothing is shared.
+func factor(vals []any) (any, bool) {
+	maps := make([]map[string]any, 0, len(vals))
+	for _, v := range vals {
+		if m, ok := v.(map[string]any); ok {
+			maps = append(maps, m)
 		}
 	}
-	return out
+	if len(maps) == len(vals) {
+		out := map[string]any{}
+		for f := range maps[0] {
+			sub := make([]any, 0, len(maps))
+			for _, m := range maps {
+				v, ok := m[f]
+				if !ok {
+					break
+				}
+				sub = append(sub, v)
+			}
+			if len(sub) < len(maps) {
+				continue
+			}
+			if d, ok := factor(sub); ok {
+				out[f] = d
+			}
+		}
+		return out, len(out) > 0
+	}
+	if len(maps) > 0 {
+		return nil, false // a map default would merge into the objects' differing maps
+	}
+	count, first := map[string]int{}, map[string]any{}
+	for _, v := range vals {
+		b, _ := json.Marshal(v)
+		count[string(b)]++
+		first[string(b)] = v
+	}
+	best, bestN := "", 1
+	for key, n := range count {
+		if n > bestN || (n == bestN && key < best) {
+			best, bestN = key, n
+		}
+	}
+	if best == "" {
+		return nil, false
+	}
+	return first[best], true
+}
+
+// strip is v without what def supplies: nil and false when def gives v back whole.
+func strip(def, v any) (any, bool) {
+	dm, okD := def.(map[string]any)
+	vm, okV := v.(map[string]any)
+	if !okD || !okV {
+		return v, !sameJSON(def, v)
+	}
+	out := map[string]any{}
+	for f, x := range vm {
+		if d, ok := dm[f]; ok {
+			if r, keep := strip(d, x); keep {
+				out[f] = r
+			}
+			continue
+		}
+		out[f] = x
+	}
+	return out, len(out) > 0
 }
 
 func sameJSON(a, b any) bool {

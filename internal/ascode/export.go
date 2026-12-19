@@ -55,6 +55,9 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 			if k.Name == "AlertRule" && managedKey(items[n].Body) != "" {
 				continue // Watchtower makes it in every project; a ManagedRuleOverride carries any change
 			}
+			if SystemObject(k.Name, n) {
+				continue // recreated by the notifier
+			}
 			d := ExportDoc(k, n, items[n].Body)
 			if k.Name == "ManagedRuleOverride" {
 				if items[n].Body["enabled"] != false {

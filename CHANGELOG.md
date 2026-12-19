@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.2 (2026-12-19)
+- `export --as-file` then `plan` against the same project shows 0 changes: `defaults:` factors a field only when every object of the kind has it, and nested maps (`labels`, `condition`) key by key, so no object gains a label or threshold it never had.
+- An ownership-only difference (`managed_by: sdk` or `watchtower:*`) is no longer a change: objects are adopted only when apply writes a real field change, or with an explicit `--source` (printed as `(ownership change only)`).
+- `export` skips the notifier's own `contact:<kind>` receivers (push, email, sms, voice; Watchtower recreates them), and `validate` and `plan` accept one if a file names it.
+
 ## 0.12.1 (2026-12-19)
 - `wt validate` checks every object's fields against its kind's schema with no API call: the JSON Schema of `wt schema` ships inside the CLI (also published as `docs/product/watchtower.schema.json`). Unknown fields, missing required fields and bad enum values fail with `Kind/name: field: reason`.
 - Apply order is a topological sort by references (the kind ranking only breaks ties); `plan` prints it, and a reference cycle fails naming it (`reference cycle: Receiver/a -> EscalationPolicy/p -> Receiver/a`).

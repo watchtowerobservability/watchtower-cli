@@ -80,7 +80,7 @@ func ValidateDocs(kinds map[string]any, docs []Doc) error {
 	for _, d := range docs {
 		k := ByKind(d.Kind)
 		schema, _ := defs[d.Kind].(map[string]any)
-		if k == nil || k.ops != nil || schema == nil {
+		if k == nil || k.ops != nil || schema == nil || SystemObject(d.Kind, d.Metadata.Name) {
 			continue
 		}
 		problems = append(problems, c.bodyProblems(k, d.Metadata.Name, d.Spec, false, schema, kinds)...)

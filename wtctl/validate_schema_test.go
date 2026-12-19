@@ -27,6 +27,16 @@ func TestValidateChecksFieldsOffline(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Monitor/web: intervl_s: unknown field") {
 		t.Fatalf("typo not reported: %v", err)
 	}
+	// the notifier's own receivers are accepted, any other push receiver is not
+	sys := "apiVersion: watchtower.dev/v1\nkind: Receiver\nmetadata: {name: contact:push}\nspec: {kind: push}\n"
+	write(sys)
+	if err := validateMain(context.Background(), []string{"-f", dir}, &out); err != nil {
+		t.Fatalf("system receiver rejected: %v", err)
+	}
+	write(strings.Replace(sys, "contact:push", "mine", 1))
+	if err := validateMain(context.Background(), []string{"-f", dir}, &out); err == nil {
+		t.Fatal("kind push accepted on a user receiver")
+	}
 }
 
 func TestBundledSchemaMatchesDocs(t *testing.T) {

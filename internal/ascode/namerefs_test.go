@@ -129,4 +129,16 @@ func TestOwnershipAdoptAndPruneBySource(t *testing.T) {
 	if strings.Join(got, ",") != "update a sdk,delete b config:crossly" || !strings.Contains(plan[0].String(), "[owner sdk]") {
 		t.Fatalf("plan: %v", got)
 	}
+	if !strings.Contains(plan[0].String(), "(ownership change only)") {
+		t.Fatalf("explicit source must print the ownership change: %s", plan[0])
+	}
+	// no --source and no field change: an sdk object is not a change (Crossly 0.12.1: 368 "adopt" lines)
+	c.ManagedBy = ascode.ManagedBy0
+	if plan, _ = c.Plan(ctx, docs[:1], false); ascode.Count(plan) != 0 {
+		t.Fatalf("ownership-only difference counted: %v", plan)
+	}
+	srv.Body("Template", "a")["body"] = "y"
+	if plan, _ = c.Plan(ctx, docs[:1], false); ascode.Count(plan) != 1 || !strings.Contains(plan[0].String(), "(adopt)") {
+		t.Fatalf("a field change adopts: %v", plan)
+	}
 }
