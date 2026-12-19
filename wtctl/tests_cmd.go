@@ -97,7 +97,7 @@ func readLines(path string) ([]string, error) {
 }
 
 func testsSelectMain(ctx context.Context, args []string, out, errOut io.Writer) error {
-	fs := flag.NewFlagSet("tests select", flag.ContinueOnError)
+	fs := newFlagSet("tests select", flag.ContinueOnError)
 	var c ciFlags
 	c.register(fs)
 	base := fs.String("base", "", "git revision to diff HEAD against, e.g. origin/main")
@@ -291,7 +291,7 @@ func putCoverage(ctx context.Context, c ciFlags, sha string, tests []coverageTes
 }
 
 func coverageUploadMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("tests coverage upload", flag.ContinueOnError)
+	fs := newFlagSet("tests coverage upload", flag.ContinueOnError)
 	var c ciFlags
 	c.register(fs)
 	lcov := fs.String("lcov", "", "lcov file with per-test TN: records")

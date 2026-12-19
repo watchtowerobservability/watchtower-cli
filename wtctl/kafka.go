@@ -183,7 +183,7 @@ func kafkaMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || (args[0] != "plan" && args[0] != "apply") {
 		return errors.New(kafkaUsage)
 	}
-	fs := flag.NewFlagSet("kafka "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("kafka "+args[0], flag.ContinueOnError)
 	var bootstrap, file, prefix string
 	fs.StringVar(&bootstrap, "bootstrap", os.Getenv("WT_KAFKA"), "bootstrap brokers; default $WT_KAFKA")
 	fs.StringVar(&file, "principals", "", "principals JSON file")

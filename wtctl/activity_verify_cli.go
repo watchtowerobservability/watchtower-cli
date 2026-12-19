@@ -126,7 +126,7 @@ func readHead(b []byte) (*headDoc, error) {
 
 // activityVerdictMain is `wtctl activity verify --page ...` (G7).
 func activityVerdictMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("activity verify", flag.ContinueOnError)
+	fs := newFlagSet("activity verify", flag.ContinueOnError)
 	var pages listFlag
 	fs.Var(&pages, "page", "verify page (JSON file); repeatable, oldest first")
 	keys := fs.String("keys", "", "keys: URL or file (/.well-known/watchtower-activity/<slug>.json or /v1/activity/keys)")

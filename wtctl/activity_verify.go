@@ -538,7 +538,7 @@ func activityVerifyMain(ctx context.Context, args []string, out io.Writer) error
 	if wantsVerdict(args) {
 		return activityVerdictMain(ctx, args, out)
 	}
-	fs := flag.NewFlagSet("activity verify", flag.ContinueOnError)
+	fs := newFlagSet("activity verify", flag.ContinueOnError)
 	keys := fs.String("keys", "", "public keys: URL (GET /v1/activity/keys?project=<slug>) or file")
 	cpFile := fs.String("checkpoint", "", "GET /v1/activity/feed/verify response (JSON file) holding the signed checkpoint")
 	project := fs.String("project", "", "project id prj_... (default: the manifest's)")

@@ -18,6 +18,7 @@ var refAliases = map[string]string{
 	"service":  "ServiceCatalog",
 	"env":      "Environment",
 	"rule":     "AlertRule",
+	"slo":      "Slo",  // a burn alert's `query.slo_burn.slo` (slo ids differ per project)
 	"user":     "User", // an org member, named by email (B2: user ids differ per org)
 }
 

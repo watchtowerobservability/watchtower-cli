@@ -37,7 +37,7 @@ func profileMain(ctx context.Context, args []string, out io.Writer) error {
 }
 
 func profileUploadCmd(ctx context.Context, file string, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("profile upload", flag.ContinueOnError)
+	fs := newFlagSet("profile upload", flag.ContinueOnError)
 	endpoint := fs.String("endpoint", os.Getenv("WT_ENDPOINT"), "gateway base URL; default $WT_ENDPOINT")
 	key := fs.String("key", os.Getenv("WT_INGEST_KEY"), "ingestion key (ingest:profiles); default $WT_INGEST_KEY")
 	service := fs.String("service", "", "service name")
@@ -95,7 +95,7 @@ func profileUploadCmd(ctx context.Context, file string, args []string, out io.Wr
 
 func profileTopCmd(ctx context.Context, service string, args []string, out io.Writer) error {
 	var o artifactOpts
-	fs := flag.NewFlagSet("profile top", flag.ContinueOnError)
+	fs := newFlagSet("profile top", flag.ContinueOnError)
 	o.flags(fs)
 	typ := fs.String("type", "cpu", "sample type")
 	from := fs.String("from", "", "window start (RFC 3339 or unix seconds)")

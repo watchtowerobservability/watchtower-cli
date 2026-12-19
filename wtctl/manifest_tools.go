@@ -55,18 +55,33 @@ func validateMain(_ context.Context, args []string, out io.Writer) error {
 	for _, d := range docs {
 		n[d.Kind]++
 	}
+	total := len(docs)
+	// A StatusPage is read as its receiver and routes, so it is no document of its own: count it
+	// here as `export` does, and the two numbers agree for the same directory.
+	if pages := ascode.CountStatusPages(o.file); pages > 0 && (o.kinds == "" || kindsNameStatusPage(o.kinds)) {
+		n["StatusPage"], total = pages, total+pages
+	}
 	kinds := make([]string, 0, len(n))
 	for k := range n {
 		kinds = append(kinds, fmt.Sprintf("%s %d", k, n[k]))
 	}
 	sort.Strings(kinds)
-	fmt.Fprintf(out, "%s: %d object(s) valid (%s)\n", o.file, len(docs), strings.Join(kinds, ", "))
+	fmt.Fprintf(out, "%s: %d object(s) valid (%s)\n", o.file, total, strings.Join(kinds, ", "))
 	return nil
+}
+
+func kindsNameStatusPage(kinds string) bool {
+	for _, k := range strings.Split(kinds, ",") {
+		if ascode.StatusPagePart(strings.TrimSpace(k)) {
+			return true
+		}
+	}
+	return false
 }
 
 // fmtMain is `wtctl fmt`: rewrite manifest files with a stable key order; --check only reports.
 func fmtMain(_ context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("fmt", flag.ContinueOnError)
+	fs := newFlagSet("fmt", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("f", "watchtower.yaml", "manifest file")
 	check := fs.Bool("check", false, "exit 1 if the file is not formatted; write nothing")
@@ -95,7 +110,7 @@ func fmtMain(_ context.Context, args []string, out io.Writer) error {
 // schemaMain is `wtctl schema`: the JSON Schema of every manifest kind, derived from the API's
 // OpenAPI document (a file with --openapi, else $WT_API_URL/openapi.json).
 func schemaMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("schema", flag.ContinueOnError)
+	fs := newFlagSet("schema", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
 	file := fs.String("openapi", "", "OpenAPI document to derive from (offline)")

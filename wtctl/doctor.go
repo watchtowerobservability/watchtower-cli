@@ -120,7 +120,7 @@ func (d *doctor) get(ctx context.Context, url, key string) (*http.Response, []by
 // doctorMain is `wtctl doctor`: is the API reachable, does the key work and what can it do, do the
 // ingest and edge hosts answer, is the clock right. Every failure prints the concrete fix.
 func doctorMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs := newFlagSet("doctor", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print {\"checks\":[...],\"ok\":bool} instead of text")
 	rt := fs.Bool("runtime", runtimeDetected(), "check this app/container: SDK version, preload, keys, ingest, clock, last flush (default on when ./node_modules has the SDK or $WT_INGEST_KEY is set)")
 	api := fs.String("api", "", "API base URL (default $WT_API, $WT_API_URL)")

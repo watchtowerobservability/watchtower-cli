@@ -42,7 +42,7 @@ func evalsMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(evalsUsage)
 	}
 	var o evalsOpts
-	fs := flag.NewFlagSet("evals run", flag.ContinueOnError)
+	fs := newFlagSet("evals run", flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", "", "API base URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	fs.StringVar(&o.project, "project", "", "project id")
@@ -425,7 +425,7 @@ func printEvalTable(out io.Writer, e experiment, thresholds map[string]float64, 
 // promoteMain is `wtctl evals promote`: after a merge, turn the evaluator the PR gate used into
 // an online `llm_score` rule so production traffic keeps being scored with it.
 func promoteMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("evals promote", flag.ContinueOnError)
+	fs := newFlagSet("evals promote", flag.ContinueOnError)
 	var api, key, project, evaluator, target, filter string
 	var rate float64
 	fs.StringVar(&api, "api", "", "API base URL")

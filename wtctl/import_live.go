@@ -32,7 +32,7 @@ func importLive(ctx context.Context, args []string, out io.Writer) error {
 // importLiveRun is importLive; markdown also prints the report (what did not map, the share per kind).
 func importLiveRun(ctx context.Context, args []string, out io.Writer, markdown bool) error {
 	which := args[0]
-	fs := flag.NewFlagSet("import "+which, flag.ContinueOnError)
+	fs := newFlagSet("import "+which, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var api, key, project, report, keyEnv, appEnv, idEnv, region, site, url, scope string
 	var apply, live bool

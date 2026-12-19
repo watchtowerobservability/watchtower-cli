@@ -85,7 +85,7 @@ func instrumentMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || (args[0] != "plan" && args[0] != "apply") {
 		return errors.New(instrumentUsage)
 	}
-	fs := flag.NewFlagSet("instrument "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("instrument "+args[0], flag.ContinueOnError)
 	var dir, lang, repo, api, key, project string
 	var force, openPR bool
 	fs.StringVar(&dir, "dir", ".", "repository directory")

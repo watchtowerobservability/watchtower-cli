@@ -24,7 +24,7 @@ func k8sMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "doctor" {
 		return errors.New("usage: wtctl k8s doctor [-f pods.json|-]")
 	}
-	fs := flag.NewFlagSet("k8s doctor", flag.ContinueOnError)
+	fs := newFlagSet("k8s doctor", flag.ContinueOnError)
 	file := fs.String("f", "", "a PodList JSON file (- for stdin) instead of running kubectl")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err

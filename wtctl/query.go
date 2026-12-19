@@ -77,7 +77,7 @@ func queryMain(ctx context.Context, args []string, out io.Writer) error {
 		return queryText(ctx, args, out)
 	}
 	var o queryOpts
-	fs := flag.NewFlagSet("query "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("query "+args[0], flag.ContinueOnError)
 	step := fs.Duration("step", time.Minute, "metrics resolution")
 	limit := 100
 	if args[0] == "traces" {
@@ -226,7 +226,7 @@ func logsMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(queryUsage)
 	}
 	var o queryOpts
-	fs := flag.NewFlagSet("logs tail", flag.ContinueOnError)
+	fs := newFlagSet("logs tail", flag.ContinueOnError)
 	follow := fs.Bool("follow", false, "stream new logs until interrupted")
 	fs.BoolVar(follow, "f", false, "short for --follow")
 	o.flags(fs, 50)

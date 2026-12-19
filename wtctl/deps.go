@@ -37,7 +37,7 @@ func depsMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "upload" {
 		return errors.New("usage: wtctl deps upload --project <prj> --service <svc> [--dir .] --api <url> --key <key>")
 	}
-	fs := flag.NewFlagSet("deps upload", flag.ContinueOnError)
+	fs := newFlagSet("deps upload", flag.ContinueOnError)
 	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	project := fs.String("project", os.Getenv("WT_PROJECT"), "project id")

@@ -99,8 +99,9 @@ var Kinds = []*Kind{
 	{Name: "SamplingRules", Path: "sampling/rules", Singleton: true, NoPrune: true, ExportOmit: []string{"version", "effective", "enforced_by_pipeline"}}, // spec: {rules: [...]}
 	{Name: "AdaptiveSampling", Path: "sampling/adaptive", Singleton: true, NoPrune: true},                                                                 // spec: {adaptive_sampling?, trace_limits?}
 	{Name: "Lucida", Path: "rum/lucida", Singleton: true, NoPrune: true, DropNull: true, ExportOmit: []string{"effective_host"}},                          // spec: {host}; no host exports nothing
-	{Name: "ProductAnalytics", Path: "settings/product-analytics", Singleton: true, NoPrune: true, DropNull: true},                                        // spec: {kind, base_url, ...}
-	{Name: "ActivityTheme", Path: "activity/theme", Singleton: true, NoPrune: true, ExportOmit: []string{"theme", "warnings", "badge_entitled"}},          // spec: {draft}; publishing stays a separate act
+	// spec: {kind, base_url, ...}; `project_id` is the product's id of the exporting project, so export never writes it (B-H)
+	{Name: "ProductAnalytics", Path: "settings/product-analytics", Singleton: true, NoPrune: true, DropNull: true, ExportOmit: []string{"project_id"}},
+	{Name: "ActivityTheme", Path: "activity/theme", Singleton: true, NoPrune: true, ExportOmit: []string{"theme", "warnings", "badge_entitled"}}, // spec: {draft}; publishing stays a separate act
 	{Name: "ActivityFrameAncestors", Path: "activity/frame-ancestors", Singleton: true, NoPrune: true},
 	// The caller's own (the key owner's): contact addresses are never returned, so they are only ever created.
 	{Name: "ContactMethod", Path: "me/contact-methods", Key: "label", CreateOnly: true},
@@ -114,7 +115,8 @@ var Kinds = []*Kind{
 		Refs: []Ref{{From: "config.policy", To: "config.policy_id", Kind: "EscalationPolicy"}}},
 	{Name: "TimeInterval", Path: "time-intervals", UpdateOmit: []string{"name"}},
 	{Name: "Routing", Path: "routing", Singleton: true, NoPrune: true, // a route's `receiver` names a Receiver, at any depth
-		Refs: []Ref{{From: "receiver", Kind: "Receiver", Tree: "routes"}}},
+		ExportOmit: []string{"id"}, // the root route's id is the project's own (ownRoot)
+		Refs:       []Ref{{From: "receiver", Kind: "Receiver", Tree: "routes"}}},
 	{Name: "InhibitRule", Path: "inhibit-rules"},
 	{Name: "AlertRule", Path: "alert-rules", Extras: []string{"fromTemplate"}, LocalFields: []string{"backtest"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
 	// Disable or tune a rule Watchtower made (name = managed key, e.g. "service_silent/checkout"), never by id.

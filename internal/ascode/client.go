@@ -40,6 +40,8 @@ type Client struct {
 	PruneUnmanaged bool
 	// RequireSecrets: Plan fails "secret not provided" for a create or update whose secretRef is unset (B1).
 	RequireSecrets bool
+	// IncludeUser: Export also writes the exporter's own ContactMethod and NotificationRule objects (B-G).
+	IncludeUser bool
 	// AgainstEmpty: Plan treats the project as empty (F1 `plan --against-empty`); nothing is read or written.
 	AgainstEmpty bool
 	// ApplyID and Commit go with every write as X-WT-Apply-Id / X-WT-Commit, so the server records the

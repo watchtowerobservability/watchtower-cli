@@ -90,7 +90,7 @@ func gateMain(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return gateTimeout, errors.New("usage: wtctl release gate <version> --api <url> --key <key> --project <prj_...> [--wait] [--timeout 30m]")
 	}
 	o := gateOpts{version: args[0]}
-	fs := flag.NewFlagSet("release gate", flag.ContinueOnError)
+	fs := newFlagSet("release gate", flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", "", "API base URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	fs.StringVar(&o.project, "project", "", "project id")

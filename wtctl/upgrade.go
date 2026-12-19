@@ -320,7 +320,7 @@ func upgradeMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 {
 		return errors.New(upgradeUsage)
 	}
-	fs := flag.NewFlagSet("upgrade "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("upgrade "+args[0], flag.ContinueOnError)
 	compatPath := fs.String("compat", "infra/compat.json", "compat matrix")
 	migDir := fs.String("migrations", "infra/migrations", "migration files (for the pending count)")
 	dest := fs.String("dest", os.Getenv("WT_BACKUP_DEST"), "backup destination, s3://bucket/prefix or file:///dir")

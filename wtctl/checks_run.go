@@ -96,7 +96,7 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 
 // checksRun is `wtctl checks run` (args after `run`); it returns the process exit code.
 func checksRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("checks run", flag.ContinueOnError)
+	fs := newFlagSet("checks run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	api := fs.String("api", apiEnv(), "API base URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key (wtk_...)")

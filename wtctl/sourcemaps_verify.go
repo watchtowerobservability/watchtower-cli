@@ -15,7 +15,7 @@ import (
 // source; it prints the position, or the reason and returns an error so CI can fail on it.
 func sourcemapsVerify(ctx context.Context, args []string, out io.Writer) error {
 	var o artifactOpts
-	fs := flag.NewFlagSet("sourcemaps verify", flag.ContinueOnError)
+	fs := newFlagSet("sourcemaps verify", flag.ContinueOnError)
 	o.flags(fs)
 	script := fs.String("url", "", "URL or path of the minified script")
 	line := fs.Int("line", 0, "one-based line in the minified script")

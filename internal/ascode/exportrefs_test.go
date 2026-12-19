@@ -55,6 +55,25 @@ func TestIDRefsRoundTrip(t *testing.T) {
 	}
 }
 
+// A burn alert names its SLO, never the exporting project's slo id.
+func TestBurnAlertExportsItsSloByName(t *testing.T) {
+	const sloID = "slo_01m7shnddteyetwp7jg9360m2s"
+	spec := map[string]any{"kind": "slo_burn", "query": map[string]any{"slo_burn": map[string]any{"slo": sloID, "tier": "page"}}}
+	idRefs(spec, func(kind, id string) string {
+		if kind == "Slo" && id == sloID {
+			return "checkout availability"
+		}
+		return ""
+	})
+	burn := spec["query"].(map[string]any)["slo_burn"].(map[string]any)
+	if burn["slo"] != "$slo:checkout availability" {
+		t.Fatalf("burn %v", burn)
+	}
+	if got := sigilTargets(spec); !slices.Contains(got, "Slo/checkout availability") {
+		t.Fatalf("targets %v", got)
+	}
+}
+
 // B1: a sealed receiver exports a secretRef per secret key of its kind.
 func TestExportSealedReceiverSecrets(t *testing.T) {
 	d := ExportDoc(ByKind("Receiver"), "Crossly ops (Discord)", map[string]any{

@@ -23,7 +23,7 @@ func chMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "tune" {
 		return errors.New(chTuneUsage)
 	}
-	fs := flag.NewFlagSet("ch tune", flag.ContinueOnError)
+	fs := newFlagSet("ch tune", flag.ContinueOnError)
 	profile := fs.String("profile", "logs", "settings profile (logs)")
 	dry := fs.Bool("dry-run", false, "print the diff without altering the table")
 	if err := fs.Parse(args[1:]); err != nil {

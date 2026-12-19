@@ -93,7 +93,7 @@ type tailEvent struct {
 // oldest first, with any validation warnings the API attaches.
 func activityTailMain(ctx context.Context, args []string, out io.Writer) error {
 	var o activityOpts
-	fs := flag.NewFlagSet("activity tail", flag.ContinueOnError)
+	fs := newFlagSet("activity tail", flag.ContinueOnError)
 	o.bind(fs)
 	interval := fs.Duration("interval", 2*time.Second, "poll interval")
 	backfill := fs.Bool("backfill", false, "also print the events already present")
@@ -117,7 +117,7 @@ func activityTailMain(ctx context.Context, args []string, out io.Writer) error {
 // ingest batch (`GET /v1/activity/batches/{id}`) as indented JSON.
 func activityGetMain(ctx context.Context, what string, args []string, out io.Writer) error {
 	var o activityOpts
-	fs := flag.NewFlagSet("activity "+what, flag.ContinueOnError)
+	fs := newFlagSet("activity "+what, flag.ContinueOnError)
 	o.bind(fs)
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return errors.New(activityUsage)
@@ -191,7 +191,7 @@ type schemaDef struct {
 // activityTypesMain prints typed per-action metadata definitions from the project's schemas.
 func activityTypesMain(ctx context.Context, args []string, out io.Writer) error {
 	var o activityOpts
-	fs := flag.NewFlagSet("activity types", flag.ContinueOnError)
+	fs := newFlagSet("activity types", flag.ContinueOnError)
 	o.bind(fs)
 	lang := fs.String("lang", "ts", "ts, go or py")
 	if err := fs.Parse(args); err != nil {

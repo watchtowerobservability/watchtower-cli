@@ -29,7 +29,7 @@ const (
 // the monitor the server derived. Password fields are never captured; the server writes
 // {{secret.PASSWORD}} in their place.
 func checksRecord(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("record", flag.ContinueOnError)
+	fs := newFlagSet("record", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("out", "check.json", "output file")
 	name := fs.String("name", "recorded check", "monitor name")
@@ -61,7 +61,7 @@ func checksRecord(ctx context.Context, args []string, out io.Writer) error {
 
 // checksImportOpenAPI uploads the spec; the server maps each operation to a multistep step.
 func checksImportOpenAPI(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("import-openapi", flag.ContinueOnError)
+	fs := newFlagSet("import-openapi", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	base := fs.String("base-url", "", "base URL of the API under test")
 	secret := fs.String("auth-secret", "", "vault secret sent as a Bearer token")

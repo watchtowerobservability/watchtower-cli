@@ -248,7 +248,7 @@ func activityConfigMain(ctx context.Context, args []string, out io.Writer) error
 	}
 	verb := args[0]
 	var o activityOpts
-	fs := flag.NewFlagSet("activity config "+verb, flag.ContinueOnError)
+	fs := newFlagSet("activity config "+verb, flag.ContinueOnError)
 	o.bind(fs)
 	file := fs.String("f", "", "config document (JSON); - reads stdin")
 	fs.StringVar(file, "file", "", "alias of -f")

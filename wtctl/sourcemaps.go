@@ -241,7 +241,7 @@ func sourcemapsMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(usage)
 	}
 	var o artifactOpts
-	fs := flag.NewFlagSet("sourcemaps upload", flag.ContinueOnError)
+	fs := newFlagSet("sourcemaps upload", flag.ContinueOnError)
 	o.flags(fs)
 	fs.IntVar(&o.concurrency, "concurrency", 4, "parallel uploads when not bundling")
 	fs.BoolVar(&o.bundle, "bundle", true, "send every map as one tar.gz to /artifacts/bundle when the server has it")

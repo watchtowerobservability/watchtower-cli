@@ -83,7 +83,7 @@ func deviceLogin(ctx context.Context, api, scope string, out io.Writer, wait fun
 // login, asks the API to revoke it. A bootstrap token cannot revoke itself; that failure is only
 // reported, the local copy is removed regardless.
 func logoutMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("logout", flag.ContinueOnError)
+	fs := newFlagSet("logout", flag.ContinueOnError)
 	name := fs.String("context", "", "context name (default: the current one)")
 	if err := fs.Parse(args); err != nil {
 		return err

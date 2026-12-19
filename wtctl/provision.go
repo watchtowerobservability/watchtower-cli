@@ -282,7 +282,7 @@ func writeEnvFile(path string, env map[string]string) error {
 
 // provisionMain is `wtctl provision`: set a product up on Watchtower and write its env file.
 func provisionMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
+	fs := newFlagSet("provision", flag.ContinueOnError)
 	api := fs.String("api", apiEnv(), "API base URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key (org_admin or project_admin); prefer $WT_API_KEY")
 	o := provOpts{}

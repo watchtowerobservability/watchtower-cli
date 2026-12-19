@@ -34,7 +34,7 @@ func refuseNonEmpty(pgTables map[string]int64, chEmpty, force bool) error {
 }
 
 func restoreMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	fs := newFlagSet("restore", flag.ContinueOnError)
 	from := fs.String("from", "", "backup destination")
 	id := fs.String("id", "", "backup id (default newest)")
 	pgOnly := fs.Bool("pg-only", false, "restore Postgres only")

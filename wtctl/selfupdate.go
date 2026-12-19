@@ -29,7 +29,7 @@ const selfUpdateUsage = `usage: wtctl self-update [--url <release URL> | $WTCTL_
 const maxBinary = 256 << 20
 
 func selfUpdateMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("self-update", flag.ContinueOnError)
+	fs := newFlagSet("self-update", flag.ContinueOnError)
 	def := os.Getenv("WTCTL_UPDATE_URL")
 	if def == "" {
 		def = defaultUpdateURL

@@ -165,7 +165,7 @@ func applyContext(args []string) ([]string, error) {
 }
 
 func loginMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	fs := newFlagSet("login", flag.ContinueOnError)
 	name := fs.String("context", "default", "context name")
 	api := fs.String("api", apiEnv(), "API base URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key; prefer $WT_API_KEY over the flag (shell history)")

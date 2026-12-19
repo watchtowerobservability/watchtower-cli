@@ -30,7 +30,7 @@ func mibMain(_ context.Context, args []string, out io.Writer) error {
 		return errors.New(mibUsage)
 	}
 	var inc dirList
-	fs := flag.NewFlagSet("mib compile", flag.ContinueOnError)
+	fs := newFlagSet("mib compile", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Var(&inc, "I", "directory of MIBs to resolve imports from (repeatable)")
 	manDir := fs.String("manifest-dir", "manifests", "where manifests are written")

@@ -46,7 +46,7 @@ func showPlan(ctx context.Context, name string, args []string, out io.Writer) (i
 func printChanges(out io.Writer, plan []ascode.Change) error {
 	enc := json.NewEncoder(out)
 	for _, ch := range plan {
-		if err := enc.Encode(map[string]any{"op": ch.Op, "kind": ch.Kind, "name": ch.Name, "fields": ch.Fields, "paths": ascode.FieldPaths(ch), "owner": ch.Owner}); err != nil {
+		if err := enc.Encode(map[string]any{"op": ch.Op, "kind": ch.Kind, "name": ch.Name, "fields": ch.Fields, "paths": ascode.FieldPaths(ch), "owner": ch.Owner, "note": ch.Note}); err != nil {
 			return err
 		}
 	}

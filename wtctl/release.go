@@ -219,7 +219,7 @@ func releaseMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || args[0] != "create" {
 		return errors.New("usage: wtctl release create <version> --api <url> --key <key> --project <prj_...> [--commits auto|<range>] [--deploy <env>] [--ref r] [--url u]")
 	}
-	fs := flag.NewFlagSet("release create", flag.ContinueOnError)
+	fs := newFlagSet("release create", flag.ContinueOnError)
 	var o releaseOpts
 	fs.StringVar(&o.api, "api", "", "API base URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key (project admin); default $WT_API_KEY")

@@ -32,7 +32,7 @@ func internalMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(internalUsage)
 	}
 	var o internalOpts
-	fs := flag.NewFlagSet("internal bootstrap", flag.ContinueOnError)
+	fs := newFlagSet("internal bootstrap", flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", apiEnv(), "API base URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key")
 	fs.StringVar(&o.dashboards, "dashboards", "infra/dashboards/internal", "dashboard JSON directory")

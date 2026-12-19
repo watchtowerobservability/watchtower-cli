@@ -34,8 +34,17 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if len(pos) != 0 || *name == "" || !*ephemeral {
-			return errors.New(projectUsage)
+		// B-D: say what is missing; the usage text alone gave no reason
+		switch {
+		case len(pos) != 0:
+			return fmt.Errorf("project create: unexpected argument %q\n%s", pos[0], projectUsage)
+		case *name == "":
+			return fmt.Errorf("project create: --name is required\n%s", projectUsage)
+		case !*ephemeral:
+			return fmt.Errorf("project create: --ephemeral is required (only scratch projects are created here)\n%s", projectUsage)
+		}
+		if err := o.account(); err != nil {
+			return fmt.Errorf("project create: %w", err)
 		}
 		return projectCreate(ctx, out, &o, *org, scratchBody(*name, *slug, *ttl))
 	case "delete":
@@ -43,8 +52,11 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if len(pos) != 1 || o.api == "" || o.key == "" {
-			return errors.New(projectUsage)
+		if len(pos) != 1 {
+			return fmt.Errorf("project delete: give one project id (prj_...)\n%s", projectUsage)
+		}
+		if err := o.account(); err != nil {
+			return fmt.Errorf("project delete: %w", err)
 		}
 		u := strings.TrimRight(o.api, "/") + "/v1/projects/" + url.PathEscape(pos[0])
 		if err := call(ctx, "DELETE", u, o.key, nil, nil); err != nil {
@@ -54,6 +66,17 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	return errors.New(projectUsage)
+}
+
+// account fills the API URL like apply does (the hosted API when nothing names one) and requires a key.
+func (o *apiOpts) account() error {
+	if o.api == "" {
+		o.api = defaultAPI
+	}
+	if o.key == "" {
+		return errors.New("no API key: pass --key, set $WT_TOKEN or run `wtctl login`")
+	}
+	return nil
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -72,15 +95,15 @@ func scratchBody(name, slug string, ttl time.Duration) map[string]any {
 }
 
 func projectCreate(ctx context.Context, out io.Writer, o *apiOpts, org string, body map[string]any) error {
-	if o.api == "" || o.key == "" {
-		return errors.New(projectUsage)
-	}
 	api := strings.TrimRight(o.api, "/")
 	if org == "" {
 		var k struct {
 			OrgID string `json:"org_id"`
 		}
-		if err := call(ctx, "GET", api+"/v1/auth/key", o.key, nil, &k); err != nil || k.OrgID == "" {
+		if err := call(ctx, "GET", api+"/v1/auth/key", o.key, nil, &k); err != nil {
+			return fmt.Errorf("--org is required (finding the key's org failed: %w)", err)
+		}
+		if k.OrgID == "" {
 			return errors.New("--org is required (the key does not name its org)")
 		}
 		org = k.OrgID

@@ -2,7 +2,10 @@ package ascode
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 )
 
 // managedRuleOps maps `kind: ManagedRuleOverride` onto the alert rules Watchtower creates itself
@@ -10,7 +13,14 @@ import (
 // `<managed>/<service>` (or just `<managed>` for project-wide ones), never the rule id, so the same
 // manifest works in every project. The spec is merged over the live rule (`enabled: false`, `for_s`,
 // `severity`, ...); nothing is created or deleted: Watchtower owns the rule's existence.
+//
+// An override for a rule that does not exist yet (an empty project) is stored by the API as pending
+// (B-B): `PUT managed-rule-overrides {key, override}` answers `{pending: true}`, and
+// `GET managed-rule-overrides` lists `{data: [{key, override}]}` so plan compares against it. An API
+// without those routes answers 404/405: the object is then deferred, never a failed apply.
 type managedRuleOps struct{}
+
+const pendingOverrides = "managed-rule-overrides"
 
 // managedKey is the identity of a managed rule body, or "" for a rule the user made.
 func managedKey(b map[string]any) string {
@@ -36,15 +46,36 @@ func (managedRuleOps) list(ctx context.Context, c *Client) (map[string]Item, err
 			out[k] = Item{Ref: it.Ref, Name: k, Body: it.Body}
 		}
 	}
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	if c.do(ctx, http.MethodGet, pendingOverrides+"?limit=200", nil, &page) == nil { // an older API has no such list
+		for _, p := range page.Data {
+			key, _ := p["key"].(string)
+			if _, live := out[key]; key != "" && !live {
+				body, _ := p["override"].(map[string]any)
+				out[key] = Item{Name: key, Body: body} // no Ref: the rule is not there yet
+			}
+		}
+	}
 	return out, nil
 }
 
-func (managedRuleOps) create(_ context.Context, _ *Client, name string, _ map[string]any) (map[string]any, error) {
-	return nil, fmt.Errorf("ManagedRuleOverride %q: no managed rule with that key in the project yet "+
-		"(Watchtower creates it once the service reports; apply again later)", name)
+// create stores the override as pending; where the API cannot, it is deferred (ErrDeferred).
+func (managedRuleOps) create(ctx context.Context, c *Client, name string, spec map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodPut, pendingOverrides, map[string]any{"key": name, "override": spec}, &out)
+	if errors.Is(err, ErrNotFound) || err != nil && (strings.Contains(err.Error(), ": 405 ") || strings.Contains(err.Error(), "no managed rule with that key")) {
+		return nil, fmt.Errorf("%w: no managed rule with that key in the project yet "+
+			"(Watchtower creates it once the service reports; apply again then)", ErrDeferred)
+	}
+	return out, err
 }
 
-func (managedRuleOps) update(ctx context.Context, c *Client, it Item, _ string, spec map[string]any) (map[string]any, error) {
+func (o managedRuleOps) update(ctx context.Context, c *Client, it Item, key string, spec map[string]any) (map[string]any, error) {
+	if it.Ref == "" { // still pending
+		return o.create(ctx, c, key, spec)
+	}
 	name, _ := it.Body["name"].(string)
 	return c.Update(ctx, ByKind("AlertRule"), it, name, spec)
 }

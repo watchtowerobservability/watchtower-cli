@@ -29,7 +29,7 @@ func mcpKeyRef(key string) string {
 // process and is only sent to --url.
 func mcpMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) >= 1 && args[0] == "key-ref" {
-		fs := flag.NewFlagSet("mcp key-ref", flag.ContinueOnError)
+		fs := newFlagSet("mcp key-ref", flag.ContinueOnError)
 		key := fs.String("key", os.Getenv("WT_API_KEY"), "API key (wtk_...)")
 		if err := fs.Parse(args[1:]); err != nil || *key == "" {
 			return errors.New(mcpUsage)
@@ -43,7 +43,7 @@ func mcpMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || args[0] != "serve" {
 		return errors.New(mcpUsage)
 	}
-	fs := flag.NewFlagSet("mcp serve", flag.ContinueOnError)
+	fs := newFlagSet("mcp serve", flag.ContinueOnError)
 	var endpoint, key, project, toolset string
 	var stdio bool
 	fs.BoolVar(&stdio, "stdio", false, "serve over stdin/stdout (required)")

@@ -24,7 +24,7 @@ const defaultUpdateURL = "https://github.com/" + releaseRepo + "/releases/latest
 const versionUsage = "usage: wtctl version [--check]   (--check compares with the latest release; $WTCTL_RELEASES_API overrides the lookup)"
 
 func versionMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs := newFlagSet("version", flag.ContinueOnError)
 	check := fs.Bool("check", false, "compare with the latest GitHub release")
 	if err := fs.Parse(args); err != nil {
 		return err

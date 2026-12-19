@@ -282,7 +282,7 @@ func backupMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 {
 		return errors.New(backupUsage)
 	}
-	fs := flag.NewFlagSet("backup "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("backup "+args[0], flag.ContinueOnError)
 	destURL := fs.String("dest", "", "s3://bucket/prefix or file:///dir")
 	incr := fs.Bool("incremental", false, "ClickHouse incremental against the newest backup (control tables stay full)")
 	wait := fs.Bool("wait", true, "wait for the ClickHouse backup to finish")

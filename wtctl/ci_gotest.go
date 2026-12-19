@@ -138,7 +138,7 @@ func goTestJunit(r io.Reader, echo io.Writer) ([]byte, error) {
 // `set -o pipefail; go test -json ./... | wtctl ci gotest ...` or with `go test ... || true`
 // since its exit code replaces go test's.
 func ciGotestMain(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	fs := flag.NewFlagSet("ci gotest", flag.ContinueOnError)
+	fs := newFlagSet("ci gotest", flag.ContinueOnError)
 	var c ciFlags
 	c.register(fs)
 	var u junitUpload

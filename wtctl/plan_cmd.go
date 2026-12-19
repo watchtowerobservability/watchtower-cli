@@ -18,6 +18,7 @@ func planMain(ctx context.Context, args []string, out io.Writer) error {
 	detailed := fs.Bool("detailed-exitcode", false, "exit 2 when the plan has changes")
 	exitAlias := fs.Bool("exit-code", false, "alias of --detailed-exitcode")
 	empty := fs.Bool("against-empty", false, "plan as if the project held nothing: every object is a create, references resolve to the files' own objects")
+	summary := fs.Bool("summary", false, "print only the counts per kind and the total (a plan of all creates is long)")
 	format := fs.String("format", "text", "text, markdown (a table per kind with changed fields and --verify results) or json (one object per line, with verify)")
 	c, err := o.client(fs, args)
 	if err != nil {
@@ -29,7 +30,12 @@ func planMain(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	verr := o.verifyBefore(ctx, c, plan) // results land on each change, printed below
+	if *summary {
+		*format = "summary"
+	}
 	switch *format {
+	case "summary":
+		fmt.Fprint(out, ascode.Counts(plan))
 	case "json":
 		if err := planJSON(out, plan); err != nil {
 			return err

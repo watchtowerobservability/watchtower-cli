@@ -119,7 +119,7 @@ func activityWitnessMain(ctx context.Context, args []string, out io.Writer) erro
 	if len(args) == 0 {
 		return errors.New(activityWitnessUsage)
 	}
-	fs := flag.NewFlagSet("activity witness", flag.ContinueOnError)
+	fs := newFlagSet("activity witness", flag.ContinueOnError)
 	name := fs.String("name", "", "witness name (keygen), e.g. witness.example.com/w1")
 	keyFile := fs.String("key", "", "key file")
 	state := fs.String("state", "", "state file: last cosigned size per log (serve)")

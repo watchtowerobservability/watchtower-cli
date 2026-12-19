@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.13.2 (2026-12-19)
+
+- `export` no longer writes the `slo_burn` rules an SLO owns (applying them failed with "slo_burn rules are managed by their SLO"); the `Slo` re-creates them. Burn alerts you added yourself are still exported.
+- A `ManagedRuleOverride` whose rule does not exist yet no longer fails (and rolls back) the whole apply: it is stored as pending where the API supports it, otherwise printed as deferred (`>`), and the apply succeeds.
+- After a server rollback of a failed apply, the CLI no longer runs its own undo. When the server rollback is incomplete, the client undo counts an object that is already gone as undone (no `not found` lines) and resets a settings singleton that was never set (DELETE) instead of sending nulls.
+- `wtctl project create` and `delete` say what is missing or print the API error instead of only the usage text; both default to the hosted API like `apply`; `project delete <id>` takes the id as an argument.
+- A `$user:` / `userRef` reference that cannot be resolved because the key may not list the org's members now says so (use an org-scoped key or a personal token).
+- `--kinds` accepts `StatusPage` (its receivers and routes) on `export`, `plan`, `apply` and `validate`.
+- `export` leaves out the per-user `NotificationRule` (it references your own contact methods); `--include-user` writes it and `ContactMethod`.
+- `export` writes no id of the exporting project: `ProductAnalytics.project_id`, the `Routing` root `id` and any field equal to the project id are omitted; `plan` never proposes a root route id from a file.
+- `export` writes a burn alert's SLO by name (`query.slo_burn.slo: $slo:<name>`, also `sloRef`), not the exporting project's slo id; `plan` and `apply` resolve it in the target project and apply the `Slo` first.
+- `validate` counts a `StatusPage` as an object, so its total matches `export`'s for the same directory (the difference was the StatusPages).
+- `plan --summary`: counts per kind and the total only.
+- `--help` no longer prints the API key from `$WT_TOKEN` / `$WT_API_KEY`.
+
 ## 0.13.1 (2026-12-19)
 
 - `validate` no longer calls a field "required" when the export wrote it as a `$user:` / `$monitor:` reference (schedule `owner`, routing matcher `value`).

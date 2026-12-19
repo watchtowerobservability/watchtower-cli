@@ -48,7 +48,7 @@ func licenseMain(_ context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || args[0] != "verify" {
 		return errors.New(licenseUsage)
 	}
-	fs := flag.NewFlagSet("license verify", flag.ContinueOnError)
+	fs := newFlagSet("license verify", flag.ContinueOnError)
 	file := fs.String("file", "", "licence file")
 	pubS := fs.String("pubkey", "", "base64url Ed25519 public key")
 	now := fs.Int64("now", time.Now().Unix(), "unix time to check expiry against")
@@ -82,7 +82,7 @@ func adminMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 || args[0] != "plans" {
 		return errors.New(usage)
 	}
-	fs := flag.NewFlagSet("admin plans", flag.ContinueOnError)
+	fs := newFlagSet("admin plans", flag.ContinueOnError)
 	api := fs.String("api", "", "internal listener base URL")
 	token := fs.String("token", os.Getenv("WT_INTERNAL_TOKEN"), "internal token")
 	ent := fs.String("entitlements", "", "entitlements JSON (put)")

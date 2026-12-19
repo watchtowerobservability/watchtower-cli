@@ -48,7 +48,7 @@ func hasFlag(args []string, name string) bool {
 // migrateTerraform uploads the state or plan JSON; the server maps the datadog_* resources through the same
 // mappers as the API pull and applies them with --apply.
 func migrateTerraform(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("migrate terraform-datadog", flag.ContinueOnError)
+	fs := newFlagSet("migrate terraform-datadog", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var api, key, project, report string
 	var apply bool

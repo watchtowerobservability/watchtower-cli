@@ -84,7 +84,7 @@ func testMain(ctx context.Context, args []string, out io.Writer) error {
 // traceTestRun starts a suite run and returns the process exit code: 0 passed, 1 a test failed,
 // 2 the run could not be started or finished.
 func traceTestRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("test run", flag.ContinueOnError)
+	fs := newFlagSet("test run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	api := fs.String("api", apiEnv(), "API base URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key (wtk_...)")

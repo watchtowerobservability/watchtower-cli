@@ -34,7 +34,7 @@ func integrationMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 {
 		return errors.New(integrationUsage)
 	}
-	fl := flag.NewFlagSet("integration "+args[0], flag.ContinueOnError)
+	fl := newFlagSet("integration "+args[0], flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	dir := fl.String("dir", "integrations", "new: the integrations root")
 	fixture := fl.String("fixture", "", "test: a recorded response of the product (Prometheus text, Jolokia JSON or a status document)")

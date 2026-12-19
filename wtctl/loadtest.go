@@ -40,7 +40,7 @@ func loadtestMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || os.Getenv("WT_PG_URL") == "" {
 		return errors.New(loadtestUsage)
 	}
-	fs := flag.NewFlagSet("loadtest "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("loadtest "+args[0], flag.ContinueOnError)
 	org := fs.String("org", "", "org id (default: global)")
 	reason := fs.String("reason", "", "why (required for every change)")
 	by := fs.String("by", operatorName(), "who is making the change")

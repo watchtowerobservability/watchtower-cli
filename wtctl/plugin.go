@@ -38,7 +38,7 @@ func pluginMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(pluginUsage)
 	}
-	fl := flag.NewFlagSet("plugin "+args[0], flag.ContinueOnError)
+	fl := newFlagSet("plugin "+args[0], flag.ContinueOnError)
 	dir := fl.String("dir", "", "directory to pack (pack)")
 	seedFile := fl.String("key", "", "base64url Ed25519 seed file (keygen, pack); API key (push)")
 	outFile := fl.String("out", "", "output file (keygen, pack)")

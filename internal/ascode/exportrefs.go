@@ -18,9 +18,9 @@ func refKind(name string) *Kind {
 }
 
 // idKinds maps the id prefix of the resources an export names by reference.
-var idKinds = map[string]string{"rcv": "Receiver", "mon": "Monitor", "sch": "Schedule", "esc": "EscalationPolicy", "usr": "User"}
+var idKinds = map[string]string{"rcv": "Receiver", "mon": "Monitor", "sch": "Schedule", "esc": "EscalationPolicy", "usr": "User", "slo": "Slo"}
 
-var idShape = regexp.MustCompile(`^(rcv|mon|sch|esc|usr)_[0-9a-z]{20,}$`)
+var idShape = regexp.MustCompile(`^(rcv|mon|sch|esc|usr|slo)_[0-9a-z]{20,}$`)
 
 func aliasOf(kind string) string {
 	for a, k := range refAliases {

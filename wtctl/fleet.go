@@ -47,7 +47,7 @@ func fleetMain(ctx context.Context, args []string, out io.Writer) error {
 	for len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		pos, rest = append(pos, rest[0]), rest[1:]
 	}
-	fs := flag.NewFlagSet("fleet "+cmd, flag.ContinueOnError)
+	fs := newFlagSet("fleet "+cmd, flag.ContinueOnError)
 	api := fs.String("api", "", "API base URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	project := fs.String("project", "", "project id")

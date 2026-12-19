@@ -149,7 +149,7 @@ func heliconePost(ctx context.Context, hc *http.Client, endpoint, key string, bo
 }
 
 func importHelicone(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("import helicone", flag.ContinueOnError)
+	fs := newFlagSet("import helicone", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var file, endpoint, key, service string
 	var dry bool

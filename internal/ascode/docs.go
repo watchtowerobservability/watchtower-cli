@@ -36,10 +36,26 @@ type Metadata struct {
 // LoadDocs reads a file, or every .yaml/.yml/.json file below a directory (multi-document YAML allowed).
 // StatusPage objects and sections become their receiver and routes (see expandStatusPages).
 func LoadDocs(path string) ([]Doc, error) {
+	docs, pages, err := loadDocs(path)
+	if err != nil {
+		return nil, err
+	}
+	return expandStatusPages(docs, pages)
+}
+
+// CountStatusPages is how many StatusPage objects (and `status_pages` items) path holds. LoadDocs
+// turns each into a receiver and routes, so they are not among its documents; `validate` adds
+// them to its count to agree with `export`.
+func CountStatusPages(path string) int {
+	_, pages, _ := loadDocs(path)
+	return len(pages)
+}
+
+func loadDocs(path string) ([]Doc, []statusPage, error) {
 	var files []string
 	st, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if st.IsDir() {
 		err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
@@ -49,7 +65,7 @@ func LoadDocs(path string) ([]Doc, error) {
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sort.Strings(files)
 	} else {
@@ -60,20 +76,20 @@ func LoadDocs(path string) ([]Doc, error) {
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		b, ps, err := splitStatusPages(b)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
+			return nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
 		pages = append(pages, ps...)
 		got, err := ParseDocs(b)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
+			return nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
 		docs = append(docs, got...)
 	}
-	return expandStatusPages(docs, pages)
+	return docs, pages, nil
 }
 
 // Resolvers run over the loaded manifests before Plan diffs them (wtctl plan/apply/diff/validate).

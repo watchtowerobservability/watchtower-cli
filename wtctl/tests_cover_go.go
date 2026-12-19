@@ -32,7 +32,7 @@ type goPkg struct {
 }
 
 func coverageGoMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("tests coverage go", flag.ContinueOnError)
+	fs := newFlagSet("tests coverage go", flag.ContinueOnError)
 	var c ciFlags
 	c.register(fs)
 	sha := fs.String("sha", os.Getenv("GITHUB_SHA"), "commit the coverage was recorded at; default $GITHUB_SHA")

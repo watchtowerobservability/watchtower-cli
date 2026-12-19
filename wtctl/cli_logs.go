@@ -98,7 +98,7 @@ func logsSearchAgg(ctx context.Context, args []string, out io.Writer) error {
 		return queryMain(ctx, append([]string{"logs"}, args[1:]...), out)
 	}
 	var o queryOpts
-	fs := flag.NewFlagSet("logs agg", flag.ContinueOnError)
+	fs := newFlagSet("logs agg", flag.ContinueOnError)
 	field := fs.String("field", "", "field or attribute to count, e.g. logger.name, service, severity_text (required)")
 	top := fs.Int("top", 20, "most common values")
 	o.flags(fs, 0)
@@ -141,7 +141,7 @@ func logsSearchAgg(ctx context.Context, args []string, out io.Writer) error {
 // /query/search in --lang (kql by default).
 func queryText(ctx context.Context, args []string, out io.Writer) error {
 	var o queryOpts
-	fs := flag.NewFlagSet("query", flag.ContinueOnError)
+	fs := newFlagSet("query", flag.ContinueOnError)
 	lang := fs.String("lang", "", "sql, kql, lucene or pipe; default sql for SELECT/WITH, else kql")
 	dataset := fs.String("dataset", "", "search: dataset (logs, spans, ...)")
 	o.flags(fs, 1000)

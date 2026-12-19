@@ -38,7 +38,7 @@ func pipelineMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(pipelineUsage)
 	}
 	var o pipelineOpts
-	fs := flag.NewFlagSet("pipeline "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("pipeline "+args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.api, "api", apiEnv(), "API base URL; default $WT_API_URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")

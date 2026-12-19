@@ -20,6 +20,9 @@ const (
 	OpDelete = "delete"
 	OpNoop   = "noop"
 	OpApply  = "apply" // RuleGroup: the API cannot list, so only the PUT reveals whether anything changed
+	// OpDeferred: apply wrote nothing for this object yet and that is not a failure (a
+	// ManagedRuleOverride whose rule Watchtower has not created; B-B). Never planned, only reported.
+	OpDeferred = "deferred"
 )
 
 // Change is one planned (or applied) step.
@@ -32,6 +35,7 @@ type Change struct {
 	Checked bool
 	Owner   string   // A7: the live object's managed_by (sdk, watchtower:<feature>, config:<source>, ui, wtctl)
 	Verify  []string // --verify results for this object, passed and failed (F11)
+	Note    string   // why a step was deferred, or that the server stored it as pending
 	// From names the overlay file that set each field (F12; set by the caller that merged -f files).
 	From map[string]string
 
@@ -40,16 +44,19 @@ type Change struct {
 }
 
 // Changed reports whether the step is known to write something (a RuleGroup is resolved by its PUT).
-func (c Change) Changed() bool { return c.Op != OpNoop && c.Op != OpApply }
+func (c Change) Changed() bool { return c.Op != OpNoop && c.Op != OpApply && c.Op != OpDeferred }
 
 func (c Change) String() string {
-	sym := map[string]string{OpCreate: "+", OpUpdate: "~", OpDelete: "-", OpNoop: "=", OpApply: "?"}[c.Op]
+	sym := map[string]string{OpCreate: "+", OpUpdate: "~", OpDelete: "-", OpNoop: "=", OpApply: "?", OpDeferred: ">"}[c.Op]
 	s := fmt.Sprintf("%s %s/%s", sym, c.Kind, c.Name)
 	if c.Checked {
 		s += " (checked by the server)"
 	}
 	if c.Owner != "" {
 		s += " [owner " + c.Owner + "]"
+	}
+	if c.Note != "" {
+		s += " (" + c.Note + ")"
 	}
 	for _, f := range c.Fields {
 		s += "\n    " + f
@@ -81,6 +88,10 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			return nil
 		}
 		items, err := c.List(ctx, k)
+		if err != nil && k == userKind && (errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), ": 403 ")) {
+			// B-E: a project key (a scratch project's) may not read the org's members
+			return fmt.Errorf("list User: %w: a `$user:` reference or userRef needs a key that can read the org's members (an org-scoped key or a personal token), or write the user id instead", err)
+		}
 		if err != nil {
 			return fmt.Errorf("list %s: %w", k.Name, err)
 		}
@@ -130,6 +141,7 @@ func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, er
 			for _, f := range k.Extras {
 				delete(cmp, f)
 			}
+			ownRoot(k, cmp, it.Body)
 			ch.Fields = subsetDiff(withoutSecrets(k, cmp), it.Body, "")
 			if k.Name == "Routing" {
 				ch.Fields = withRouteReceivers(ch.Fields, d.Spec)
@@ -234,47 +246,6 @@ type journal struct {
 	stuck []string // writes that cannot be undone (deletes, rule groups)
 }
 
-// rollback undoes the journal in reverse and reports what it did.
-func (c *Client) rollback(ctx context.Context, j *journal) string {
-	ctx = context.WithoutCancel(ctx)
-	n := 0
-	var failed []string
-	stuck := j.stuck
-	for i := len(j.steps) - 1; i >= 0; i-- {
-		s := j.steps[i]
-		k := ByKind(s.ch.Kind)
-		var err error
-		switch {
-		case s.ch.Op == OpCreate && k.NoDelete:
-			stuck = append(stuck, "create "+s.ch.Kind+"/"+s.ch.Name)
-			continue
-		case s.ch.Op == OpCreate:
-			err = c.Delete(ctx, k, Item{Ref: s.id, Name: s.ch.Name})
-		default: // update: put the previous values back (fresh read: the version moved)
-			var cur Item
-			if cur, err = c.Get(ctx, k, s.ch.Name); err == nil {
-				_, err = c.Update(ctx, k, cur, s.ch.Name, Project(s.ch.doc.Spec, s.ch.live.Body))
-			}
-		}
-		if err != nil {
-			failed = append(failed, fmt.Sprintf("undo %s %s/%s: %v", s.ch.Op, s.ch.Kind, s.ch.Name, err))
-			continue
-		}
-		n++
-		if s.secret {
-			failed = append(failed, fmt.Sprintf("note: %s/%s was deleted, so the one-time secret already shown or written for it is void", s.ch.Kind, s.ch.Name))
-		}
-	}
-	msg := fmt.Sprintf("rolled back %d change(s)", n)
-	if len(stuck) > 0 {
-		msg += "; could not be undone: " + strings.Join(stuck, ", ")
-	}
-	if len(failed) > 0 {
-		msg += "\n  " + strings.Join(failed, "\n  ")
-	}
-	return msg
-}
-
 func (c *Client) apply(ctx context.Context, plan []Change, dry bool, secrets io.Writer, j *journal) ([]Change, error) {
 	res := make([]Change, 0, len(plan))
 	var failed []error  // --continue-on-error: writes that failed, the rest applied
@@ -308,11 +279,20 @@ func (c *Client) apply(ctx context.Context, plan []Change, dry bool, secrets io.
 			if err != nil {
 				return res, fmt.Errorf("%s/%s: %w", ch.Kind, ch.Name, err)
 			}
+			ownRoot(k, spec, ch.live.Body)
 			if ch.Op == OpUpdate {
 				out, err = c.Update(ctx, k, ch.live, ch.Name, spec)
 			} else {
 				out, err = c.Create(ctx, k, ch.Name, spec)
 			}
+		}
+		if errors.Is(err, ErrDeferred) { // B-B: nothing to write yet; the rest of the run goes on and is not rolled back
+			ch.Op, ch.Note = OpDeferred, strings.TrimPrefix(err.Error(), ErrDeferred.Error()+": ")
+			res = append(res, ch)
+			continue
+		}
+		if err == nil && out["pending"] == true {
+			ch.Note = "stored as pending: it takes effect when Watchtower creates the rule"
 		}
 		if err != nil && c.ContinueOnError && !dry { // --continue-on-error: report it, go on with the rest
 			failed = append(failed, fmt.Errorf("%s %s/%s: %w", ch.Op, ch.Kind, ch.Name, err))
@@ -530,6 +510,24 @@ func Summary(plan []Change) string {
 		fmt.Fprintf(&sb, "apply order: %s\n", strings.Join(order, " -> "))
 	}
 	fmt.Fprintf(&sb, "%d change(s)\n", Count(plan))
+	return sb.String()
+}
+
+// Counts is Summary without the objects: one line per kind and the total (`plan --summary`).
+func Counts(plan []Change) string {
+	var sb strings.Builder
+	var order []string
+	n := map[string]map[string]int{}
+	for _, c := range plan {
+		if n[c.Kind] == nil {
+			order, n[c.Kind] = append(order, c.Kind), map[string]int{}
+		}
+		n[c.Kind][c.Op]++
+	}
+	for _, k := range order {
+		fmt.Fprintf(&sb, "%s +%d ~%d -%d =%d\n", k, n[k][OpCreate], n[k][OpUpdate]+n[k][OpApply], n[k][OpDelete], n[k][OpNoop])
+	}
+	fmt.Fprintf(&sb, "%d object(s), %d change(s)\n", len(plan), Count(plan))
 	return sb.String()
 }
 

@@ -22,7 +22,7 @@ func monitorsMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(monitorsUsage)
 	}
-	fs := flag.NewFlagSet("monitors "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("monitors "+args[0], flag.ContinueOnError)
 	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	project := fs.String("project", os.Getenv("WT_PROJECT"), "project id, slug or org/slug; default $WT_PROJECT")

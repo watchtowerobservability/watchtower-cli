@@ -18,11 +18,12 @@ const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--veri
 	"       wtctl apply -f <dir|file> [-f overlay ...] --project <id> (or --org <id> for org-only manifests) [--secrets-file f.env] [--kinds Monitor,AlertRule] [--dry-run] [--verify] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
 	"       wtctl apply ... [--commit <sha>] [--continue-on-error]   (atomic by default: a failed write rolls the run back)\n" +
 	"       wtctl plan ... --against-empty   (as if the project held nothing: can this config build a project from scratch)\n" +
+	"       wtctl plan ... --summary   (counts per kind only)\n" +
 	"       wtctl history [--limit 20] [--json] | rollback <apply-id>\n" +
 	"       wtctl secrets list|template -f <dir|file> [--secrets-file f.env]   (secretRefs and whether each is set; list exits 1 when one is missing)\n" +
 	"       wtctl diff -f <dir|file> --project <id> [--kinds Monitor,AlertRule] [--part alerts,catalog] [--prune] [--json]\n" +
 	"       wtctl status [-f watchtower.json] [--part alerts,catalog] [--json]   (what apply would change; exit 0, nothing written)\n" +
-	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml]\n" +
+	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml] [--include-user]\n" +
 	"       wtctl validate [-f <dir|file>] [--kinds ...]   (offline: parse, defaults, generators, kinds)\n" +
 	"       wtctl fmt [-f <file>] [--check]   (stable key order, in place)\n" +
 	"       wtctl schema [--openapi apps/web/openapi.json] [--kind Monitor]   (JSON Schema of the manifest kinds)"
@@ -39,7 +40,7 @@ type asCodeOpts struct {
 }
 
 func (o *asCodeOpts) flags(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs := newFlagSet(name, flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", apiEnv(), "API base URL; default $WT_API_URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	fs.StringVar(&o.project, "project", os.Getenv("WT_PROJECT"), "project id; default $WT_PROJECT")
@@ -136,7 +137,12 @@ func onlyKinds(docs []ascode.Doc, kinds string) ([]ascode.Doc, error) {
 		return docs, nil
 	}
 	want := map[string]bool{}
+	pages := false // B-F: StatusPage is its status_page receivers and the routing tree
 	for _, k := range strings.Split(kinds, ",") {
+		if ascode.StatusPagePart(strings.TrimSpace(k)) {
+			pages = true
+			continue
+		}
 		kind := ascode.ByKind(strings.TrimSpace(k))
 		if kind == nil {
 			kind = ascode.ByKind(ascode.PartKind(strings.TrimSpace(k)))
@@ -146,7 +152,7 @@ func onlyKinds(docs []ascode.Doc, kinds string) ([]ascode.Doc, error) {
 		}
 		want[kind.Name] = true
 	}
-	return slices.DeleteFunc(docs, func(d ascode.Doc) bool { return !want[d.Kind] }), nil
+	return slices.DeleteFunc(docs, func(d ascode.Doc) bool { return !want[d.Kind] && !(pages && ascode.OfStatusPage(d)) }), nil
 }
 
 // plan loads the manifests and plans them against the live project.
@@ -237,13 +243,20 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		}
 		return err
 	}
+	deferred := 0
 	for _, ch := range done {
-		if ch.Changed() {
+		if ch.Op == ascode.OpDeferred {
+			deferred++
+		}
+		if ch.Changed() || ch.Op == ascode.OpDeferred {
 			fmt.Fprintln(out, ch)
 		}
 	}
 	if err != nil {
 		return err
+	}
+	if deferred > 0 { // B-B: not a failure; plan shows them until Watchtower has made the rule
+		fmt.Fprintf(out, "%d deferred (marked >): apply again once the rule exists\n", deferred)
 	}
 	verb := "applied"
 	if o.dryRun {

@@ -26,19 +26,42 @@ var serverFields = []string{
 func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 	var ks []*Kind
 	if len(kinds) == 0 {
+		// the exporter's own addresses and notification rules (B-G: another project or person cannot
+		// apply them), the account's orgs and the org's project and key lists are not the project's configuration
+		skip := []string{"ContactMethod", "NotificationRule", "Project", "Organization", "ServiceAccountKey"}
+		if c.IncludeUser {
+			skip = skip[2:]
+		}
 		for _, k := range Kinds {
-			if !slices.Contains([]string{"ContactMethod", "Project", "Organization", "ServiceAccountKey"}, k.Name) { // the exporter's own addresses, the account's orgs and the org's project and key lists are not the project's configuration
+			if !slices.Contains(skip, k.Name) {
 				ks = append(ks, k)
 			}
 		}
 	}
+	pageOnly := map[string]bool{} // kinds read only because a StatusPage is its receiver and routes (B-F)
 	for _, n := range kinds {
+		n = strings.TrimSpace(n)
+		if StatusPagePart(n) {
+			for _, s := range []string{"Receiver", "Routing"} {
+				if k := ByKind(s); !slices.Contains(ks, k) {
+					ks, pageOnly[s] = append(ks, k), true
+				}
+			}
+			continue
+		}
 		k := ByKind(n)
+		if k == nil {
+			k = ByKind(PartKind(n))
+		}
 		if k == nil {
 			return nil, fmt.Errorf("unknown kind %q (known: %s)", n, strings.Join(KindNames(), ", "))
 		}
-		ks = append(ks, k)
+		delete(pageOnly, k.Name)
+		if !slices.Contains(ks, k) {
+			ks = append(ks, k)
+		}
 	}
+	own := map[string]bool{c.Project: c.Project != "", idUUID(c.Project): idUUID(c.Project) != ""} // B-H
 	var docs []Doc
 	names := map[string]map[string]string{} // target kind -> id -> name, for turning ids back into references
 	for _, k := range ks {
@@ -51,9 +74,12 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 			order = append(order, n)
 		}
 		sort.Strings(order)
+		if id, _ := items[""].Body["id"].(string); k.Name == "Routing" && id != "" {
+			own[id] = true
+		}
 		for _, n := range order {
-			if k.Name == "AlertRule" && managedKey(items[n].Body) != "" {
-				continue // Watchtower makes it in every project; a ManagedRuleOverride carries any change
+			if k.Name == "AlertRule" && (managedKey(items[n].Body) != "" || sloOwned(items[n].Body)) {
+				continue // Watchtower makes it in every project; a ManagedRuleOverride (or the Slo) carries any change
 			}
 			if SystemObject(k.Name, n) {
 				continue // recreated by the notifier
@@ -69,13 +95,19 @@ func (c *Client) Export(ctx context.Context, kinds []string) ([]Doc, error) {
 				continue // nothing set
 			}
 			c.dropReadOnly(ctx, k, &d)
+			if !k.Org {
+				dropValues(d.Spec, own)
+			}
 			if err := c.nameRefs(ctx, k, d.Spec, names); err != nil {
 				return nil, err
 			}
 			docs = append(docs, d)
 		}
 	}
-	return foldStatusPages(docs), nil
+	docs = foldStatusPages(docs)
+	return slices.DeleteFunc(docs, func(d Doc) bool { // --kinds StatusPage: the pages and their receivers only
+		return pageOnly[d.Kind] && !(d.Kind == "Receiver" && d.Spec["kind"] == "status_page")
+	}), nil
 }
 
 // ExportDoc turns a live body into a manifest.

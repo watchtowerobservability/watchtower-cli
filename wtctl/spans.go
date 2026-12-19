@@ -99,7 +99,7 @@ func spansMain(ctx context.Context, args []string, out io.Writer) error {
 func spansSearch(ctx context.Context, args []string, out io.Writer) error {
 	var o queryOpts
 	var f spanFilter
-	fs := flag.NewFlagSet("spans search", flag.ContinueOnError)
+	fs := newFlagSet("spans search", flag.ContinueOnError)
 	o.flags(fs, 50)
 	fs.StringVar(&f.name, "name", "", "span name (contains, any case)")
 	fs.StringVar(&f.kind, "kind", "", "span kind")
@@ -153,7 +153,7 @@ func scoreValue(s string) any {
 
 func spansAnnotate(ctx context.Context, args []string, out io.Writer) error {
 	var o queryOpts
-	fs := flag.NewFlagSet("spans annotate", flag.ContinueOnError)
+	fs := newFlagSet("spans annotate", flag.ContinueOnError)
 	o.flags(fs, 1)
 	name := fs.String("name", "", "score name, e.g. correctness")
 	value := fs.String("value", "", "number, true/false or a short label")

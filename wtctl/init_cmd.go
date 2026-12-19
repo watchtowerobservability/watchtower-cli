@@ -60,7 +60,7 @@ Also: WT_API_URL, WT_PROJECT (prj_...)`
 // initMain is `wtctl init`: write a starter watchtower.yaml for the detected stack and say which
 // key goes where. Keys are created only with --create-keys.
 func initMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs := newFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "project directory")
 	force := fs.Bool("force", false, "overwrite an existing watchtower.yaml")
 	createKeys := fs.Bool("create-keys", false, "create (or reuse) the wtctl-ci service account and mint a key for it; the token is printed once, never saved")

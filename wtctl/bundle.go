@@ -363,7 +363,7 @@ func bundleMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 {
 		return errors.New(bundleUsage)
 	}
-	fl := flag.NewFlagSet("bundle "+args[0], flag.ContinueOnError)
+	fl := newFlagSet("bundle "+args[0], flag.ContinueOnError)
 	version := fl.String("version", "", "release version")
 	outFile := fl.String("out", "bundle.tar", "output file")
 	keyFile := fl.String("key", "", "file with the base64url Ed25519 seed (create)")

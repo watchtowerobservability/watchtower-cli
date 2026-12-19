@@ -155,7 +155,7 @@ func (c *ciFlags) check() error {
 // project quarantined does not count (its ticket is printed), and a disabled test's result is
 // ignored; it exits 1 when any other test failed, 0 otherwise.
 func ciJunitMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("ci junit", flag.ContinueOnError)
+	fs := newFlagSet("ci junit", flag.ContinueOnError)
 	var c ciFlags
 	c.register(fs)
 	respect := fs.Bool("respect-quarantine", false, "do not fail on quarantined or disabled tests")
@@ -238,7 +238,7 @@ func gateJunit(results []junitResult, plan testPlan, out io.Writer) int {
 // run: disabled tests and, for the changed files, the tests Test Impact Analysis lets it skip.
 // --go-skip prints the same as a regexp for `go test -skip "$(wtctl ci plan ... --go-skip)"`.
 func ciPlanMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("ci plan", flag.ContinueOnError)
+	fs := newFlagSet("ci plan", flag.ContinueOnError)
 	var c ciFlags
 	c.register(fs)
 	base := fs.String("git-base", "", "git revision to diff HEAD against for the changed files")

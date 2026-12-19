@@ -113,7 +113,7 @@ func debugFilesMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(usage)
 	}
 	var o artifactOpts
-	fs := flag.NewFlagSet("debug-files upload", flag.ContinueOnError)
+	fs := newFlagSet("debug-files upload", flag.ContinueOnError)
 	o.flags(fs)
 	if err := fs.Parse(args[i:]); err != nil {
 		return err

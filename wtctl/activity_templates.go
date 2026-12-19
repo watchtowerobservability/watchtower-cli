@@ -21,7 +21,7 @@ var activityTemplates = [][2]string{
 // schemas in warn mode. Re-importing is a no-op: actions that already have a schema are skipped.
 func activityTemplatesMain(ctx context.Context, args []string, out io.Writer) error {
 	var o activityOpts
-	fs := flag.NewFlagSet("activity templates", flag.ContinueOnError)
+	fs := newFlagSet("activity templates", flag.ContinueOnError)
 	o.bind(fs)
 	name := fs.String("import", "", "template to import: soc2, iso27001 or hipaa")
 	if err := fs.Parse(args); err != nil {

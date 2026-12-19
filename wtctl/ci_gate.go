@@ -47,7 +47,7 @@ func ciGateMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(ciGateUsage)
 	}
 	var o ciGateOpts
-	fs := flag.NewFlagSet("ci gate evaluate", flag.ContinueOnError)
+	fs := newFlagSet("ci gate evaluate", flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", "", "API base URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	fs.StringVar(&o.project, "project", "", "project id")

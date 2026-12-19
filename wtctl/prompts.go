@@ -54,7 +54,7 @@ func promptsMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(promptsUsage)
 	}
 	var api, key, project, dir string
-	fs := flag.NewFlagSet("prompts "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("prompts "+args[0], flag.ContinueOnError)
 	fs.StringVar(&api, "api", "", "API base URL")
 	fs.StringVar(&key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	fs.StringVar(&project, "project", "", "project id")

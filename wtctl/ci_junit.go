@@ -44,7 +44,7 @@ func ciMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New(ciUsage + "\n       " + ciJunitUsage[len("usage: "):] + "\n       " + ciPlanUsage[len("usage: "):] +
 			"\n       " + ciGotestUsage[len("usage: "):] + "\n       " + ciGateUsage[len("usage: "):])
 	}
-	fs := flag.NewFlagSet("ci upload-junit", flag.ContinueOnError)
+	fs := newFlagSet("ci upload-junit", flag.ContinueOnError)
 	var u junitUpload
 	fs.StringVar(&u.api, "api", "", "API base URL")
 	fs.StringVar(&u.key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")

@@ -29,7 +29,7 @@ func shadowMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || args[0] != "datadog" {
 		return errors.New(shadowUsage)
 	}
-	fs := flag.NewFlagSet("shadow datadog", flag.ContinueOnError)
+	fs := newFlagSet("shadow datadog", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var api, key, project, monitors, events, fromS, toS, outPrefix, keyEnv, appEnv, site string
 	tol := fs.Duration("tolerance", 10*time.Minute, "")

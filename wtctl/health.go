@@ -17,7 +17,7 @@ import (
 // healthMain is `wtctl health`: the doctor checks plus the project's state (telemetry arriving,
 // integration sources, monitors). Exit 1 when a check at or above --fail-on exists.
 func healthMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	fs := newFlagSet("health", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print {\"checks\":[...],\"ok\":bool}")
 	failOn := fs.String("fail-on", "error", "exit 1 on a check at this level or worse: error, warning or never")
 	if err := fs.Parse(args); err != nil {
@@ -118,7 +118,7 @@ func (d *doctor) getJSON(ctx context.Context, u, key string, into any, id string
 // whoamiMain is `wtctl whoami`: what GET /v1/auth/key says the credential is. The key itself is
 // never printed, only its server-reported prefix.
 func whoamiMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
+	fs := newFlagSet("whoami", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the key's description as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err

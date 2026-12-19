@@ -231,7 +231,7 @@ func (m *monitor) serveHeads(w http.ResponseWriter, _ *http.Request) {
 
 // activityMonitorMain is `wtctl activity monitor`.
 func activityMonitorMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("activity monitor", flag.ContinueOnError)
+	fs := newFlagSet("activity monitor", flag.ContinueOnError)
 	m := &monitor{}
 	fs.StringVar(&m.api, "api", apiEnv(), "API base URL")
 	fs.StringVar(&m.slug, "slug", "", "hosted-page slug of the project")

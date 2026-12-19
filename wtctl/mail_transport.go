@@ -19,7 +19,7 @@ func mailTransportMain(ctx context.Context, args []string, out io.Writer) error 
 	if len(args) == 0 || args[0] != "set" {
 		return errors.New(mailTransportUsage)
 	}
-	fs := flag.NewFlagSet("mail-transport set", flag.ContinueOnError)
+	fs := newFlagSet("mail-transport set", flag.ContinueOnError)
 	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
 	key := fs.String("key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")
 	org := fs.String("org", os.Getenv("WT_ORG"), "org id; default $WT_ORG")

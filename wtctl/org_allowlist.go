@@ -25,7 +25,7 @@ func orgMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 2 || args[0] != "allowlist" || args[1] != "clear" {
 		return errors.New(orgUsage)
 	}
-	fs := flag.NewFlagSet("org allowlist clear", flag.ContinueOnError)
+	fs := newFlagSet("org allowlist clear", flag.ContinueOnError)
 	org := fs.String("org", "", "org id")
 	if err := fs.Parse(args[2:]); err != nil {
 		return err

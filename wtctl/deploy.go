@@ -43,7 +43,7 @@ func deployMain(ctx context.Context, args []string, out io.Writer) error {
 	var o releaseOpts
 	var services, envName, status string
 	var optional bool
-	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+	fs := newFlagSet("deploy", flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", "", "API base URL; default $WT_API_URL, .watchtower.json, then the stored login")
 	fs.StringVar(&o.key, "key", "", "API key; default $WT_DEPLOY_KEY, $WT_API_KEY, then the stored login")
 	fs.StringVar(&o.project, "project", "", "project id; default $WT_PROJECT_ID, $WT_PROJECT, .watchtower.json, then the stored login")

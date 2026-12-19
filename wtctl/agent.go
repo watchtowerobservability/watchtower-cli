@@ -44,7 +44,7 @@ func agentSetup(args []string, out io.Writer) error {
 		return errors.New(agentUsage)
 	}
 	tool := args[0]
-	fs := flag.NewFlagSet("agent setup", flag.ContinueOnError)
+	fs := newFlagSet("agent setup", flag.ContinueOnError)
 	var endpoint, dir string
 	var dry bool
 	fs.StringVar(&endpoint, "endpoint", os.Getenv("WT_OTLP_ENDPOINT"), "OTLP/HTTP base URL of the gateway")
@@ -154,7 +154,7 @@ func agentInspect(ctx context.Context, args []string, out io.Writer) error {
 		}
 		id, rest = rest[0], rest[1:]
 	}
-	fs := flag.NewFlagSet("agent inspect", flag.ContinueOnError)
+	fs := newFlagSet("agent inspect", flag.ContinueOnError)
 	var api, key, project, text string
 	var limit int
 	fs.StringVar(&api, "api", apiEnv(), "API base URL")

@@ -29,7 +29,7 @@ func gatusMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 || args[0] != "config" {
 		return errors.New(gatusUsage)
 	}
-	fs := flag.NewFlagSet("gatus config", flag.ContinueOnError)
+	fs := newFlagSet("gatus config", flag.ContinueOnError)
 	var api, key, project, projectID, env, pub, group string
 	fs.StringVar(&api, "api", "", "API base URL")
 	fs.StringVar(&key, "key", os.Getenv("WT_API_KEY"), "API key; default $WT_API_KEY")

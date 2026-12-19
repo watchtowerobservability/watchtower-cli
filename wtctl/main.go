@@ -170,7 +170,7 @@ func main() {
 		printUsage(os.Stderr)
 		os.Exit(2)
 	}
-	fs := flag.NewFlagSet("send-test", flag.ExitOnError)
+	fs := newFlagSet("send-test", flag.ExitOnError)
 	endpoint := fs.String("endpoint", "", "OTLP endpoint, e.g. http://localhost:4318")
 	key := fs.String("key", "", "ingestion key (wti_...)")
 	proto := fs.String("protocol", "http", "grpc or http")

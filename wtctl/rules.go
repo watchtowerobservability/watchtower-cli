@@ -27,7 +27,7 @@ type rulesOpts struct {
 }
 
 func (o *rulesOpts) flags(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs := newFlagSet(name, flag.ContinueOnError)
 	fs.StringVar(&o.api, "api", "", "API base URL")
 	fs.StringVar(&o.key, "key", os.Getenv("WT_API_KEY"), "API key (alert manager); default $WT_API_KEY")
 	fs.StringVar(&o.project, "project", "", "project id")

@@ -111,7 +111,7 @@ func platformOf(file string) (string, error) {
 
 func sizeUploadCmd(ctx context.Context, file string, args []string, out io.Writer) error {
 	var o artifactOpts
-	fs := flag.NewFlagSet("size upload", flag.ContinueOnError)
+	fs := newFlagSet("size upload", flag.ContinueOnError)
 	o.flags(fs)
 	appID := fs.String("app-id", "", "bundle or application id")
 	version := fs.String("version", "", "app version")

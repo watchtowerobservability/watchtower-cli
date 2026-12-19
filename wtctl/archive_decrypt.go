@@ -25,7 +25,7 @@ func archiveMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] != "decrypt" {
 		return errors.New(archiveUsage)
 	}
-	fs := flag.NewFlagSet("archive decrypt", flag.ContinueOnError)
+	fs := newFlagSet("archive decrypt", flag.ContinueOnError)
 	project := fs.String("project", "", "project uuid the objects belong to")
 	dir := fs.String("out", "", "output directory (default: next to each file, suffix .decrypted)")
 	if err := fs.Parse(args[1:]); err != nil {

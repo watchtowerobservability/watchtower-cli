@@ -17,10 +17,12 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 	fs := o.flags("export")
 	fs.StringVar(&o.outDir, "out", "", "write one YAML file per resource into this directory")
 	asFile := fs.String("as-file", "", "write one watchtower.yaml (sections per kind, common values factored into defaults:) to this path")
+	user := fs.Bool("include-user", false, "also write your own ContactMethod and NotificationRule objects (per user: another person or project cannot apply them)")
 	c, err := o.client(fs, args)
 	if err != nil {
 		return err
 	}
+	c.IncludeUser = *user
 	var kinds []string
 	if o.kinds != "" {
 		kinds = strings.Split(o.kinds, ",")
@@ -37,7 +39,7 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 		if err := os.WriteFile(*asFile, b, 0o644); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "exported %d resource(s) to %s\n", len(docs), *asFile)
+		fmt.Fprintf(out, "exported %d object(s) to %s\n", len(docs), *asFile)
 		return nil
 	}
 	if o.outDir == "" {
@@ -70,6 +72,6 @@ func exportMain(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "exported %d resource(s) to %s\n", len(docs), o.outDir)
+	fmt.Fprintf(out, "exported %d object(s) to %s\n", len(docs), o.outDir)
 	return nil
 }

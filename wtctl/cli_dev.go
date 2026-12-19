@@ -30,7 +30,7 @@ import (
 // (OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 or WT_OTLP_ENDPOINT) and read its logs, spans
 // and metrics as one readable stream; nothing leaves the machine.
 func devMain(ctx context.Context, args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("dev", flag.ContinueOnError)
+	fs := newFlagSet("dev", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:4318", "listen address (keep it on localhost)")
 	asJSON := fs.Bool("json", false, "print one JSON object per record")
 	only := fs.String("signals", "logs,traces,metrics", "signals to print")
