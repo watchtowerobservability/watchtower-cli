@@ -401,7 +401,7 @@ func TestStatusAndExportSince(t *testing.T) {
 	a.list = []map[string]any{ // newest first
 		{"id": "apl_4", "commit": "c4", "created_at": "2026-12-19T09:58:00Z", "status": "failed", "objects": []any{obj("monitors", 0, "PUT"), map[string]any{"kind": "monitors", "id": "mon_gone", "method": "DELETE"}}},
 		{"id": "apl_3", "created_at": "2026-12-19T09:00:00Z", "rolled_back_at": "2026-12-19T09:01:00Z", "objects": []any{obj("monitors", 1, "PUT")}},
-		{"id": "apl_1", "created_at": "2026-12-18T08:00:00Z", "objects": []any{obj("monitors", 1, "POST")}},
+		{"id": "apl_1", "actor": "api_key:key_ci", "created_at": "2026-12-18T08:00:00Z", "objects": []any{obj("monitors", 1, "POST")}},
 	}
 	f.items["builtin-conditions"] = []map[string]any{{"key": "config_drift", "enabled": true}}
 	st := c.Status(ctx)
@@ -423,7 +423,11 @@ func TestStatusAndExportSince(t *testing.T) {
 			case "audit-events": // newest first
 				from = r.URL.Query().Get("from")
 				ev := func(action, typ string, target any) map[string]any {
-					return map[string]any{"action": action, "target_type": typ, "target_id": target}
+					e := map[string]any{"action": action, "target_type": typ, "target_id": target, "actor_type": "user", "actor_id": "usr_1", "at": "2026-12-19T07:00:00Z"}
+					if action == "monitor.created" || action == "config.apply" { // the apply's own
+						e["actor_type"], e["actor_id"], e["at"] = "api_key", "key_ci", "2026-12-18T08:00:00Z"
+					}
+					return e
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"next_cursor": nil, "data": []any{
 					ev("monitor.updated", "monitor", id("monitors", 2)), // m3: a console edit
@@ -482,5 +486,90 @@ func TestAuditNamesOfKinds(t *testing.T) {
 	}
 	if byPath["monitors"] != ByKind("Monitor") {
 		t.Fatal("collection path")
+	}
+}
+
+// The shapes production returned (0.15.0 exported four objects right after the apply that wrote
+// them): documents recorded as `<path>` + `<last segment>`, a service audited as target_type
+// `service` under two kinds, and two events for one settings write. An apply's own writes are no
+// edits; a write after it, or by someone else while it ran, still is.
+func TestExportSinceCountsOffTheAppliesOwnWrites(t *testing.T) {
+	ctx := context.Background()
+	f, c := fake(t)
+	a := withAsync(f)
+	if _, err := applyDocs(t, c, manifests(t, "Monitor m1 {kind: http}"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	f.items["catalog/services"] = []map[string]any{{"service": "crossly-backup", "tier": "low"}}
+	mon := f.items["monitors"][0]["id"]
+	o := func(kind string, id any) map[string]any {
+		return map[string]any{"kind": kind, "id": id, "method": "PUT"}
+	}
+	a.list = []map[string]any{{"id": "apl_a", "actor": "api_key:key_ci", "created_at": "2026-12-19T10:00:00Z", "status": "succeeded", "objects": []any{
+		o("redaction", "detectors"), o("", "alert-settings"), o("catalog/services", "crossly-backup"), o("services/crossly-backup", "settings"),
+		o("settings", "product-analytics"), o("ai", "settings"), o("activity", "theme"), o("", "managed-rule-overrides"), o("monitors", mon),
+	}}}
+	for obj, want := range map[[2]string]string{{"redaction", "detectors"}: "RedactionDetectors/", {"", "alert-settings"}: "AlertSettings/",
+		{"catalog/services", "crossly-backup"}: "ServiceCatalog/crossly-backup", {"services/crossly-backup", "settings"}: "ServiceSettings/crossly-backup",
+		{"settings", "product-analytics"}: "ProductAnalytics/", {"ai", "settings"}: "AiSettings/", {"activity", "theme"}: "ActivityTheme/", {"monitors", "mon_9"}: "Monitor/mon_9"} {
+		if k, name := resolveObject(obj[0], obj[1]); k == nil || sinceKey(k, name) != want {
+			t.Errorf("%v resolves to %v %q, want %s", obj, k, name, want)
+		}
+	}
+	ev := func(at, actor, action, typ string, target any) map[string]any {
+		typ0, id, _ := strings.Cut(actor, ":")
+		return map[string]any{"at": "2026-12-19T" + at + "Z", "actor_type": typ0, "actor_id": id, "action": action, "target_type": typ, "target_id": target}
+	}
+	own := []any{ // what the apply's own writes left in the audit log, oldest first
+		ev("09:59:59", "api_key:key_ci", "redaction_detectors.updated", "project", "prj_t"),
+		ev("10:00:01", "api_key:key_ci", "alert_settings.updated", "project", "prj_t"),
+		ev("10:00:01", "api_key:key_ci", "alert_settings.response_updated", "project", "prj_t"),
+		ev("10:00:02", "api_key:key_ci", "catalog.service_upserted", "service", "crossly-backup"),
+		ev("10:00:03", "api_key:key_ci", "service_settings.updated", "service", "crossly-backup"),
+		ev("10:00:04", "api_key:key_ci", "monitor.updated", "monitor", mon),
+	}
+	var later []any
+	f.early = func(next func(http.ResponseWriter, *http.Request, string) bool) func(http.ResponseWriter, *http.Request, string) bool {
+		return func(w http.ResponseWriter, r *http.Request, rel string) bool {
+			if rel != "audit-events" {
+				return next(w, r, rel)
+			}
+			all := append(append([]any{}, own...), later...)
+			slices.Reverse(all) // the API lists newest first
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": all, "next_cursor": nil})
+			return true
+		}
+	}(f.early)
+	export := func() (string, Since) {
+		t.Helper()
+		docs, info, err := c.ExportSince(ctx, []string{"Monitor", "AlertSettings", "ServiceCatalog", "RedactionDetectors"}, "apl_a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kinds []string
+		for _, d := range docs {
+			kinds = append(kinds, d.Kind)
+		}
+		return strings.Join(kinds, ","), info
+	}
+	if got, info := export(); got != "" || info.Edited != 0 || info.Applies != 0 || len(info.Deleted) != 0 {
+		t.Fatalf("right after the apply nothing changed: exported %q, %+v", got, info)
+	}
+	// a console edit after the apply is still found
+	later = []any{ev("11:00:00", "user:usr_1", "monitor.updated", "monitor", mon)}
+	if got, info := export(); got != "Monitor" || info.Edited != 1 {
+		t.Fatalf("console edit after the apply: exported %q, %+v", got, info)
+	}
+	// someone else while the apply ran, and the apply's own key long after it ended
+	later = []any{ev("10:00:02", "user:usr_1", "catalog.service_updated", "service", "crossly-backup"),
+		ev("12:00:00", "api_key:key_ci", "alert_settings.updated", "project", "prj_t")}
+	if got, info := export(); got != "AlertSettings,ServiceCatalog" || info.Edited != 2 {
+		t.Fatalf("another actor inside, the same actor after: exported %q, %+v", got, info)
+	}
+	// a server that says when the apply ended: the same key one minute later is an edit
+	a.list[0]["ended_at"] = "2026-12-19T10:00:05Z"
+	later = []any{ev("10:01:00", "api_key:key_ci", "monitor.updated", "monitor", mon)}
+	if got, info := export(); got != "Monitor" || info.Edited != 1 {
+		t.Fatalf("after ended_at: exported %q, %+v", got, info)
 	}
 }

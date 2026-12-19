@@ -241,77 +241,174 @@ func sinceKey(k *Kind, id string) string {
 	return k.Name + "/" + id
 }
 
-// auditSince reads the project's audit events from `from` on, newest first.
-func (c *Client) auditSince(ctx context.Context, from string, visit func(action, typ, id string)) error {
+// auditEvent is one audit event of the project.
+type auditEvent struct {
+	Action     string `json:"action"`
+	TargetType string `json:"target_type"`
+	TargetID   string `json:"target_id"`
+	ActorType  string `json:"actor_type"`
+	ActorID    string `json:"actor_id"`
+	At         string `json:"at"`
+}
+
+// auditSince reads the project's audit events from `from` on, oldest first.
+func (c *Client) auditSince(ctx context.Context, from string) ([]auditEvent, error) {
+	var all []auditEvent
 	cursor := ""
 	for {
 		var page struct {
-			Data []struct {
-				Action     string `json:"action"`
-				TargetType string `json:"target_type"`
-				TargetID   string `json:"target_id"`
-			} `json:"data"`
-			NextCursor *string `json:"next_cursor"`
+			Data       []auditEvent `json:"data"`
+			NextCursor *string      `json:"next_cursor"`
 		}
 		q := "audit-events?limit=200&from=" + url.QueryEscape(from)
 		if cursor != "" {
 			q += "&cursor=" + url.QueryEscape(cursor)
 		}
 		if err := c.do(ctx, http.MethodGet, q, nil, &page); err != nil {
-			return fmt.Errorf("export --since reads the project's audit events (GET audit-events?from=, a key with audit read; an older server does not take from=): %w", err)
+			return nil, fmt.Errorf("export --since reads the project's audit events (GET audit-events?from=, a key with audit read; an older server does not take from=): %w", err)
 		}
-		for _, e := range page.Data {
-			visit(e.Action, e.TargetType, e.TargetID)
-		}
+		all = append(all, page.Data...)
 		if page.NextCursor == nil || *page.NextCursor == "" {
-			return nil
+			slices.Reverse(all) // the API lists newest first
+			return all, nil
 		}
 		cursor = *page.NextCursor
 	}
 }
 
+// applyGap is how long an apply may pause between two of its writes (it waits out a rate limit for
+// up to RetryCLIMax per call). On a server that does not say when an apply ended, a write by the
+// apply's actor later than this after its previous one is no longer the apply's.
+const applyGap = RetryCLIMax + 5*time.Minute
+
+// applyWindow is what one recorded apply wrote: audit events of its actor on these objects, from
+// its start on, are the apply's own writes and not edits.
+type applyWindow struct {
+	actor string          // "type:id"; "" = anyone (the restores of a rollback run as its caller)
+	start time.Time       // events before it are not this apply's
+	last  time.Time       // its newest write so far (the events come oldest first)
+	end   time.Time       // when it ended, if the server says so
+	keys  map[string]bool // sinceKey of its objects
+	names map[string]bool // their ids and names, whatever kind an event calls them
+}
+
+// resolveObject maps a recorded write (the request path below the project, split at its last
+// slash into kind and id) to the kind and the object: a document of the project (`redaction` +
+// `detectors`, “ + `alert-settings`), an item of a collection (`monitors` + `mon_1`,
+// `catalog/services` + `checkout`), or a document of an item (`services/checkout` + `settings`).
+func resolveObject(kind, id string) (*Kind, string) {
+	full := strings.Trim(kind+"/"+id, "/")
+	var best *Kind
+	for _, k := range Kinds {
+		if k.Org {
+			continue
+		}
+		if k.Singleton && k.Path == full {
+			return k, ""
+		}
+		if !k.Singleton && strings.HasPrefix(full, k.Path+"/") && (best == nil || len(k.Path) > len(best.Path)) {
+			best = k
+		}
+	}
+	if best == nil {
+		return nil, ""
+	}
+	name, _, _ := strings.Cut(full[len(best.Path)+1:], "/")
+	return best, name
+}
+
+// newApplyWindow builds the apply's window from its list entry; keys also gets every object key.
+func newApplyWindow(a map[string]any, start string, anyActor bool) *applyWindow {
+	w := &applyWindow{keys: map[string]bool{}, names: map[string]bool{}}
+	if !anyActor {
+		w.actor, _ = a["actor"].(string)
+	}
+	w.start, _ = time.Parse(time.RFC3339, start)
+	w.last = w.start
+	for _, f := range []string{"ended_at", "finished_at"} {
+		if v, _ := a[f].(string); v != "" {
+			w.end, _ = time.Parse(time.RFC3339, v)
+		}
+	}
+	objs, _ := a["objects"].([]any)
+	for _, o := range objs {
+		m, _ := o.(map[string]any)
+		kind, _ := m["kind"].(string)
+		id, _ := m["id"].(string)
+		w.names[id] = true
+		if k, name := resolveObject(kind, id); k != nil {
+			w.keys[sinceKey(k, name)] = true
+			w.names[name] = true
+		}
+	}
+	delete(w.names, "")
+	return w
+}
+
+// owns reports whether the event is one of the apply's own writes: by its actor, on one of its
+// objects (the resolved keys, or the same id or name under whatever type the event uses), not
+// before it began and not after it ended.
+func (w *applyWindow) owns(e auditEvent, at time.Time, keys []string) bool {
+	if w.actor != "" && e.ActorType+":"+e.ActorID != w.actor {
+		return false
+	}
+	hit := w.names[e.TargetID]
+	for _, k := range keys {
+		hit = hit || w.keys[k]
+	}
+	// the event of a write is recorded just before the apply's own row: a second of slack at the start
+	if !hit || at.IsZero() || at.Before(w.start.Add(-time.Second)) {
+		return false
+	}
+	if !w.end.IsZero() {
+		return !at.After(w.end.Add(time.Second))
+	}
+	if at.Sub(w.last) > applyGap {
+		return false
+	}
+	w.last = at
+	return true
+}
+
 // ExportSince exports only the objects changed since the apply: those written by a later apply
-// that was not rolled back, those the project's audit events show a write for since the apply
-// began (an edit in the console or by a plain API call; the named apply's own writes are counted
-// off), and those with an open config_drift condition. Objects deleted since are named, not exported.
+// that was not rolled back, those the project's audit events show a write for that no apply made
+// (an edit in the console or by a plain API call), and those with an open config_drift condition.
+// A write is an apply's own when the apply's actor made it on one of the apply's objects while the
+// apply ran; everything after it ended, or by someone else, is an edit. Objects deleted since are
+// named, not exported.
 func (c *Client) ExportSince(ctx context.Context, kinds []string, applyID string) ([]Doc, Since, error) {
 	var info Since
-	byName, byPath := kindsByAudit()
-	applyKey := func(o any) (string, bool) { // an apply's object: {kind: collection path, id}
-		m, _ := o.(map[string]any)
-		path, _ := m["kind"].(string)
-		id, _ := m["id"].(string)
-		k := byPath[path]
-		if k == nil && path == "" {
-			k = byPath[id]
-		}
-		if k == nil {
-			return "", false
-		}
-		return sinceKey(k, id), true
-	}
-	only, deleted, own := map[string]bool{}, map[string]bool{}, map[string]int{}
+	byName, _ := kindsByAudit()
+	only, deleted := map[string]bool{}, map[string]bool{}
+	var windows []*applyWindow
 	from := ""
 	err := c.applyPages(ctx, func(a map[string]any) bool {
-		objs, _ := a["objects"].([]any)
+		created, _ := a["created_at"].(string)
+		w := newApplyWindow(a, created, false)
+		windows = append(windows, w)
 		if a["id"] == applyID {
-			from, _ = a["created_at"].(string)
-			for _, o := range objs { // one entry per write
-				if key, ok := applyKey(o); ok {
-					own[key]++
-				}
-			}
+			from = created
 			return false
 		}
-		if applyState(a) == "rolled_back" {
-			return true // its objects are back as they were
+		if back, _ := a["rolled_back_at"].(string); applyState(a) == "rolled_back" {
+			if back != "" { // its restores put the objects back as they were: no edit either
+				windows = append(windows, newApplyWindow(a, back, true))
+			}
+			return true
 		}
 		info.Applies++
+		objs, _ := a["objects"].([]any)
 		for _, o := range objs {
-			key, ok := applyKey(o)
+			m, _ := o.(map[string]any)
+			kind, _ := m["kind"].(string)
+			id, _ := m["id"].(string)
+			k, name := resolveObject(kind, id)
+			if k == nil {
+				continue
+			}
 			// newest first: the newest write of an object decides whether it still exists
-			if ok && !only[key] && !deleted[key] {
-				if m, _ := o.(map[string]any); m["method"] == http.MethodDelete {
+			if key := sinceKey(k, name); !only[key] && !deleted[key] {
+				if m["method"] == http.MethodDelete {
 					deleted[key] = true
 				} else {
 					only[key] = true
@@ -326,43 +423,54 @@ func (c *Client) ExportSince(ctx context.Context, kinds []string, applyID string
 	if from == "" {
 		return nil, info, fmt.Errorf("no apply %s in project %s (ids: wtctl history)", applyID, c.Project)
 	}
-	writes := map[string]int{}
-	var edited []string       // found by audit events alone
-	gone := map[string]bool{} // the newest event of the object is its delete
-	err = c.auditSince(ctx, from, func(action, typ, id string) {
-		noun, verb, _ := strings.Cut(action, ".")
-		ks := byName[typ]
-		if len(ks) == 0 || typ == "project" { // a settings document is audited on the project, named by the action
-			ks = byName[noun]
-		}
-		for _, k := range ks {
-			key := sinceKey(k, id)
-			if writes[key] == 0 {
-				gone[key] = strings.Contains(verb, "delete") || strings.Contains(verb, "remove")
-			}
-			writes[key]++
-		}
-	})
+	events, err := c.auditSince(ctx, from)
 	if err != nil {
 		return nil, info, err
 	}
-	for key, n := range writes {
-		if n <= own[key] || only[key] || deleted[key] {
-			continue // the named apply's own writes, or already known from a later apply
+	slices.Reverse(windows)   // oldest apply first, like the events
+	gone := map[string]bool{} // key -> the newest edit of the object is its delete
+	for _, e := range events {
+		noun, verb, _ := strings.Cut(e.Action, ".")
+		ks := byName[e.TargetType]
+		if len(ks) == 0 || e.TargetType == "project" { // a settings document is audited on the project, named by the action
+			ks = byName[noun]
 		}
-		if gone[key] {
+		keys := make([]string, 0, len(ks))
+		for _, k := range ks {
+			keys = append(keys, sinceKey(k, e.TargetID))
+		}
+		at, _ := time.Parse(time.RFC3339, e.At)
+		own := false
+		for _, w := range windows {
+			own = own || w.owns(e, at, keys)
+		}
+		if own {
+			continue
+		}
+		for _, key := range keys {
+			gone[key] = strings.Contains(verb, "delete") || strings.Contains(verb, "remove")
+		}
+	}
+	var edited []string // found by audit events alone
+	for key, del := range gone {
+		switch {
+		case only[key] || deleted[key]: // already known from a later apply
+		case del:
 			deleted[key] = true
-		} else {
+		default:
 			only[key] = true
 			edited = append(edited, key)
 		}
 	}
 	if keys, err := c.driftKeys(ctx); err == nil { // drift needs its own scope; the audit events already name these objects
 		for _, dk := range keys {
-			path, id, _ := strings.Cut(dk, "/")
-			if k := byPath[path]; k != nil && !only[sinceKey(k, id)] {
-				only[sinceKey(k, id)] = true
-				delete(deleted, sinceKey(k, id))
+			kind, id := "", dk
+			if n := strings.LastIndex(dk, "/"); n >= 0 {
+				kind, id = dk[:n], dk[n+1:]
+			}
+			if k, name := resolveObject(kind, id); k != nil && !only[sinceKey(k, name)] {
+				only[sinceKey(k, name)] = true
+				delete(deleted, sinceKey(k, name))
 				info.Drifted++
 			}
 		}

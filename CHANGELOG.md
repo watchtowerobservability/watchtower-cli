@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1 (2026-12-19)
+
+- Fixed: `export --since <apply-id>` right after an apply exported objects that apply itself had written (settings documents such as `AlertSettings` and `RedactionDetectors`, and a service's `ServiceCatalog` and `ServiceSettings`). A write now counts as the apply's own when the apply's actor made it on one of the apply's objects while the apply ran; a write after the apply ended, or by someone else while it ran, is still reported as an edit.
+
 ## 0.15.0 (2026-12-19)
 
 - `apply --async` runs the whole plan as one server-side apply (`POST /v1/projects/{prj}/applies`, one `Idempotency-Key`; `--idempotency-key` sets it, so a retried CI step never starts a second run), prints the apply id and exits 0. Nothing is held back: references to objects the same apply creates travel as `$result:<index>.id`, conditional writes carry `if_match`, and creates with one-time secrets are ops like any other. A write that cannot be one op (org-scoped or multi-request kinds, a key with `write_token_to`) is sent as an ordinary request under the same apply id, in plan order.
