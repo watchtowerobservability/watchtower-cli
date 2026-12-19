@@ -573,3 +573,15 @@ func TestExportSinceCountsOffTheAppliesOwnWrites(t *testing.T) {
 		t.Fatalf("after ended_at: exported %q, %+v", got, info)
 	}
 }
+
+// The apply records its actor as `pat:<uuid>`, the audit events carry the token's own id: the type decides.
+func TestApplyWindowOwnsByActorType(t *testing.T) {
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	w := &applyWindow{actor: "pat:816e679a-785a", start: at, last: at, keys: map[string]bool{"k": true}, names: map[string]bool{}}
+	if !w.owns(auditEvent{ActorType: "pat", ActorID: "pat_41dsksmy2t"}, at, []string{"k"}) {
+		t.Fatal("same actor type with another id form is the apply's own write")
+	}
+	if w.owns(auditEvent{ActorType: "user", ActorID: "usr_1"}, at, []string{"k"}) {
+		t.Fatal("another actor type is an edit")
+	}
+}

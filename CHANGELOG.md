@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2 (2026-12-19)
+
+- Fixed: `export --since` flagged every object an apply wrote as edited outside it (the apply and its audit events name the actor in different id forms; only the type is compared now).
+
 ## 0.15.1 (2026-12-19)
 
 - Fixed: `export --since <apply-id>` right after an apply exported objects that apply itself had written (settings documents such as `AlertSettings` and `RedactionDetectors`, and a service's `ServiceCatalog` and `ServiceSettings`). A write now counts as the apply's own when the apply's actor made it on one of the apply's objects while the apply ran; a write after the apply ended, or by someone else while it ran, is still reported as an edit.

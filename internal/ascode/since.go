@@ -349,7 +349,9 @@ func newApplyWindow(a map[string]any, start string, anyActor bool) *applyWindow 
 // objects (the resolved keys, or the same id or name under whatever type the event uses), not
 // before it began and not after it ended.
 func (w *applyWindow) owns(e auditEvent, at time.Time, keys []string) bool {
-	if w.actor != "" && e.ActorType+":"+e.ActorID != w.actor {
+	// the apply records its actor as `pat:<uuid>` while audit events carry the token's own id
+	// (`pat_41ds…`): only the type is comparable; the time window and the objects do the rest
+	if t, _, _ := strings.Cut(w.actor, ":"); t != "" && e.ActorType != t {
 		return false
 	}
 	hit := w.names[e.TargetID]
