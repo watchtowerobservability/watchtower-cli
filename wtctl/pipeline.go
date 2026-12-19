@@ -59,7 +59,7 @@ func pipelineMain(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(rest); err != nil {
 		return fmt.Errorf("%w\n%s", err, pipelineUsage)
 	}
-	c, err := ascode.New(o.api, o.key, o.project, guardedClient(0))
+	c, err := cliClient(ascode.New(o.api, o.key, o.project, guardedClient(0)))
 	if err != nil {
 		return err
 	}

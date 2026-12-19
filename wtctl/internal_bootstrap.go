@@ -138,7 +138,7 @@ func internalBootstrap(ctx context.Context, o internalOpts, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	c, err := ascode.New(o.api, o.key, prj, guardedClient(0))
+	c, err := cliClient(ascode.New(o.api, o.key, prj, guardedClient(0)))
 	if err != nil {
 		return err
 	}

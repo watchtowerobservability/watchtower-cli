@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/wtapi"
 )
@@ -56,6 +57,27 @@ type Client struct {
 	ids map[string]string // "Kind/name" -> id, filled by Plan and Apply for by-name references (B4)
 
 	dryCreate bool // set while a dry run asks the server to validate one create (?dryRun=1 on the POST)
+
+	// NoBatch keeps apply on one request per write even when the server has the batch endpoint (--no-batch).
+	NoBatch bool
+	// Skipped names ("Kind/name") the manifests the caller left out of this run (--kinds): a reference
+	// to one that is not live either gets an error naming the kinds to add.
+	Skipped map[string]bool
+
+	features []string   // GET /v1/meta features, fetched once (non-nil once asked)
+	rec      *[]batchOp // set while apply collects a write for a batch instead of sending it
+
+	// Retry is how long a 429 or 503 is waited out (backoff.go). The zero value does not wait: the
+	// call returns *RateLimited and the consumer decides (wtctl waits, the operator requeues).
+	Retry RetryPolicy
+	// SecretJournal is a file the one-time secrets of created keys are appended to as they arrive
+	// (JournalPath), so a killed apply cannot lose them; Apply deletes it when it has dealt with them.
+	SecretJournal string
+
+	// Test seams of the backoff: nil = a real timer, time.Now, math/rand.
+	sleep  func(context.Context, time.Duration) error
+	now    func() time.Time
+	jitter func() float64
 }
 
 // Scope is the project id, or the org id for a client made by NewOrg.
@@ -116,13 +138,15 @@ func NewAccount(api, key string, hc *http.Client) (*Client, error) {
 }
 
 // NewOrgFromKey is NewOrg for a caller that has no org id: it asks the API which org the key
-// belongs to (`GET /v1/auth/key`, which needs no scope) unless org is given.
-func NewOrgFromKey(ctx context.Context, api, key, org string, hc *http.Client) (*Client, error) {
+// belongs to (`GET /v1/auth/key`, which needs no scope) unless org is given. retry is the client's
+// policy from its first request on: the lookup waits out a rate limit like every later call.
+func NewOrgFromKey(ctx context.Context, api, key, org string, hc *http.Client, retry RetryPolicy) (*Client, error) {
 	if org == "" {
 		c, err := New(api, key, "-", hc)
 		if err != nil {
 			return nil, err
 		}
+		c.Retry = retry
 		var who struct {
 			OrgID string `json:"org_id"`
 		}
@@ -133,7 +157,11 @@ func NewOrgFromKey(ctx context.Context, api, key, org string, hc *http.Client) (
 			return nil, errors.New("the credential belongs to no org: pass --org")
 		}
 	}
-	return NewOrg(api, key, org, hc)
+	c, err := NewOrg(api, key, org, hc)
+	if err == nil {
+		c.Retry = retry
+	}
+	return c, err
 }
 
 func (c *Client) do(ctx context.Context, method, rel string, body, out any) error {
@@ -141,14 +169,23 @@ func (c *Client) do(ctx context.Context, method, rel string, body, out any) erro
 }
 
 // Do sends one request below the project path with extra headers (If-Match, Content-Type); out may be nil.
+// A 429 or 503 is waited out as c.Retry allows and sent again, a POST under one Idempotency-Key for
+// all its tries; what the policy does not cover is returned as *RateLimited.
 func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]string, body, out any) error {
-	var rdr io.Reader
+	if c.rec != nil && method != http.MethodGet { // batch.go: the write is collected, not sent
+		if len(hdr) > 0 || strings.HasPrefix(rel, "/v1/") || strings.ContainsAny(rel, "{?") {
+			return errNoBatch
+		}
+		*c.rec = append(*c.rec, batchOp{Method: method, Path: rel, Body: body})
+		return nil
+	}
+	var raw []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rdr = bytes.NewReader(b)
+		raw = b
 	}
 	if strings.Contains(rel, "{org}") {
 		if c.Org == "" && c.Project != "" { // a project client finds its org once
@@ -169,22 +206,60 @@ func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]stri
 	if strings.HasPrefix(rel, "/v1/") { // an absolute API path such as /v1/me
 		u = strings.TrimRight(c.API.Server, "/") + rel
 	}
-	if c.dryCreate && method == http.MethodPost { // the server validates the create and writes nothing
-		u += map[bool]string{true: "&", false: "?"}[strings.Contains(u, "?")] + "dryRun=1"
+	idem := ""
+	if method == http.MethodPost {
+		if c.dryCreate { // the server validates the create and writes nothing
+			u += map[bool]string{true: "&", false: "?"}[strings.Contains(u, "?")] + "dryRun=1"
+		} else if c.Retry.MaxWait > 0 { // a create is only sent again under the key it was first sent with
+			idem = newIdemKey()
+		}
+	}
+	rt := retrier{c: c}
+	for {
+		resp, b, err := c.send(ctx, method, u, hdr, raw, idem)
+		if err != nil {
+			return err
+		}
+		err = apiErr(method, rel, resp.StatusCode, b)
+		var rl *RateLimited
+		if errors.As(err, &rl) {
+			rl.After = retryAfterWait(resp.Header.Get("Retry-After"), c.clock())
+			if idem != "" && resp.Header.Get("Idempotent-Replayed") == "true" {
+				idem = newIdemKey() // the server kept the refusal under the key: nothing was written, so a new key is safe
+			}
+			if err = rt.wait(ctx, rl); err == nil {
+				continue
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if out != nil && len(b) > 0 {
+			return json.Unmarshal(b, out)
+		}
+		return nil
+	}
+}
+
+// send makes one attempt and returns the response (body closed) and up to 8 MiB of its body.
+func (c *Client) send(ctx context.Context, method, u string, hdr map[string]string, raw []byte, idem string) (*http.Response, []byte, error) {
+	var rdr io.Reader
+	if raw != nil {
+		rdr = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
-	if err == nil && c.ManagedBy != "" {
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.ManagedBy != "" {
 		req.Header.Set("X-WT-Managed-By", c.ManagedBy)
 	}
-	if err == nil && method != http.MethodGet {
-		for h, v := range map[string]string{"X-WT-Apply-Id": c.ApplyID, "X-WT-Commit": c.Commit} {
+	if method != http.MethodGet {
+		for h, v := range map[string]string{"X-WT-Apply-Id": c.ApplyID, "X-WT-Commit": c.Commit, "Idempotency-Key": idem} {
 			if v != "" {
 				req.Header.Set(h, v)
 			}
 		}
-	}
-	if err != nil {
-		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range hdr {
@@ -192,22 +267,27 @@ func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]stri
 	}
 	for _, ed := range c.API.RequestEditors {
 		if err := ed(ctx, req); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	resp, err := c.API.Client.Do(req)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return resp, b, nil
+}
+
+// apiErr is the error of a non-2xx answer (nil for 2xx): a 404 wraps ErrNotFound, a 429 or 503 is *RateLimited.
+func apiErr(method, rel string, status int, body []byte) error {
 	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	case status == http.StatusNotFound:
 		return fmt.Errorf("%s %s: %w", method, rel, ErrNotFound)
-	case resp.StatusCode/100 != 2:
-		return fmt.Errorf("%s %s: %s: %s", method, rel, resp.Status, strings.TrimSpace(string(b)))
-	case out != nil && len(b) > 0:
-		return json.Unmarshal(b, out)
+	case retryable(status):
+		return &RateLimited{Status: status, msg: fmt.Sprintf("%s %s: %d %s: %s", method, rel, status, http.StatusText(status), strings.TrimSpace(string(body)))}
+	case status/100 != 2:
+		return fmt.Errorf("%s %s: %d %s: %s", method, rel, status, http.StatusText(status), strings.TrimSpace(string(body)))
 	}
 	return nil
 }

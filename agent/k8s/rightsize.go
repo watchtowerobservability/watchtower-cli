@@ -312,7 +312,7 @@ func RunRightsize(ctx context.Context, raw json.RawMessage, out sink.Sink) error
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return fmt.Errorf("k8s_rightsize: %w", err)
 	}
-	api, err := ascode.New(c.APIURL, c.APIKey, c.Project, netguard.Guarded("agent", 30*time.Second))
+	api, err := ascode.Bounded(ascode.New(c.APIURL, c.APIKey, c.Project, netguard.Guarded("agent", 30*time.Second)))
 	if err != nil {
 		return fmt.Errorf("k8s_rightsize: %w", err)
 	}

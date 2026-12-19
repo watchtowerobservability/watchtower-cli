@@ -134,7 +134,7 @@ const ciAccount = "wtctl-ci"
 // key for the project with the scopes wtctl needs in CI. A key's token is shown once by the API,
 // so every run mints a new key; the token goes to out only.
 func createCIKey(ctx context.Context, api, key, project string, out io.Writer) error {
-	c, err := ascode.New(api, key, project, guardedClient(0))
+	c, err := cliClient(ascode.New(api, key, project, guardedClient(0)))
 	if err != nil {
 		return fmt.Errorf("--create-keys: %w (needs --api/$WT_API_URL, --key/$WT_API_KEY, --project/$WT_PROJECT)", err)
 	}

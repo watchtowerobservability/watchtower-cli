@@ -208,7 +208,7 @@ func RunExtMetrics(ctx context.Context, raw json.RawMessage) error {
 			return fmt.Errorf("external_metrics: %q is not a metric name (lowercase, digits, . _ -)", n)
 		}
 	}
-	api, err := ascode.New(c.APIURL, c.APIKey, c.Project, netguard.Guarded("agent", 30*time.Second))
+	api, err := ascode.Bounded(ascode.New(c.APIURL, c.APIKey, c.Project, netguard.Guarded("agent", 30*time.Second)))
 	if err != nil {
 		return fmt.Errorf("external_metrics: %w", err)
 	}

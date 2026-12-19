@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"regexp"
 	"sort"
@@ -218,6 +219,9 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 			}
 		}
 	}
+	if c.SecretJournal != "" && !dry { // the journal shows this apply is alive until it has dealt with its secrets
+		defer heartbeat(c.SecretJournal)()
+	}
 	var j journal
 	res, err := c.apply(ctx, plan, dry, secrets, &j)
 	switch {
@@ -225,11 +229,33 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 	case c.ApplyID != "": // atomic: the server undoes every write of this run, deletes included
 		if msg, rerr := c.RollbackApply(context.WithoutCancel(ctx), c.ApplyID); rerr == nil {
 			err = fmt.Errorf("%w\n%s", err, msg)
+			for i := range j.steps {
+				j.steps[i].void = j.steps[i].secret
+			}
 		} else {
 			err = fmt.Errorf("%w\nserver rollback of apply %s failed (%v); %s", err, c.ApplyID, rerr, c.rollback(ctx, &j))
 		}
 	default:
 		err = fmt.Errorf("%w\n%s", err, c.rollback(ctx, &j))
+	}
+	// The one-time secrets are shown once, at the end, and only for keys that still exist.
+	var void []string
+	unshown := false // a secret nobody was shown (no writer): its journal stays for --recover
+	for _, s := range j.steps {
+		switch {
+		case s.void:
+			void = append(void, s.ch.Kind+"/"+s.ch.Name)
+		case s.note != "" && secrets != nil:
+			_, _ = io.WriteString(secrets, s.note)
+		case s.note != "":
+			unshown = true
+		}
+	}
+	if c.SecretJournal != "" && !dry && !unshown { // every secret is now printed or void
+		_ = os.Remove(c.SecretJournal)
+	}
+	if len(void) > 0 {
+		err = fmt.Errorf("%w\nnote: the one-time secrets of the %d key(s) this apply made are void (the keys were deleted again): %s", err, len(void), strings.Join(void, ", "))
 	}
 	return res, err
 }
@@ -238,120 +264,14 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 type step struct {
 	ch     Change
 	id     string // created resource
-	secret bool   // a one-time secret was shown or written
+	secret bool   // the create answered with a one-time secret (shown, or written to write_token_to)
+	note   string // the ShowOnce lines of that secret, printed when the apply ends
+	void   bool   // the rollback deleted the resource: its secret is worthless
 }
 
 type journal struct {
 	steps []step
 	stuck []string // writes that cannot be undone (deletes, rule groups)
-}
-
-func (c *Client) apply(ctx context.Context, plan []Change, dry bool, secrets io.Writer, j *journal) ([]Change, error) {
-	res := make([]Change, 0, len(plan))
-	var failed []error  // --continue-on-error: writes that failed, the rest applied
-	var refused []error // dry run: what the server would refuse, all of it, before anything is written
-	for _, ch := range plan {
-		k := ByKind(ch.Kind)
-		if dry && ch.Op == OpCreate && serverDryRun[ch.Kind] {
-			r := c.checkCreate(ctx, ch)
-			if r.fatal != nil {
-				return append(res, ch), r.fatal
-			}
-			if r.problem != nil {
-				refused = append(refused, r.problem)
-			}
-			ch.Checked = r.checked
-		}
-		if dry || ch.Op == OpNoop {
-			res = append(res, ch)
-			continue
-		}
-		var out map[string]any
-		var err error
-		switch ch.Op {
-		case OpDelete:
-			err = c.Delete(ctx, k, ch.live)
-		case OpCreate, OpUpdate, OpApply:
-			var spec map[string]any
-			if spec, err = ExpandSecrets(k, ch.doc.Spec); err == nil {
-				spec, err = c.resolveRefs(k, localSpec(k, spec), true)
-			}
-			if err != nil {
-				return res, fmt.Errorf("%s/%s: %w", ch.Kind, ch.Name, err)
-			}
-			ownRoot(k, spec, ch.live.Body)
-			if ch.Op == OpUpdate {
-				out, err = c.Update(ctx, k, ch.live, ch.Name, spec)
-			} else {
-				out, err = c.Create(ctx, k, ch.Name, spec)
-			}
-		}
-		if errors.Is(err, ErrDeferred) { // B-B: nothing to write yet; the rest of the run goes on and is not rolled back
-			ch.Op, ch.Note = OpDeferred, strings.TrimPrefix(err.Error(), ErrDeferred.Error()+": ")
-			res = append(res, ch)
-			continue
-		}
-		if err == nil && out["pending"] == true {
-			ch.Note = "stored as pending: it takes effect when Watchtower creates the rule"
-		}
-		if err != nil && c.ContinueOnError && !dry { // --continue-on-error: report it, go on with the rest
-			failed = append(failed, fmt.Errorf("%s %s/%s: %w", ch.Op, ch.Kind, ch.Name, err))
-			continue
-		}
-		if err != nil {
-			return res, fmt.Errorf("%s %s/%s: %w", ch.Op, ch.Kind, ch.Name, err)
-		}
-		wasApply := ch.Op == OpApply
-		if ch.Op == OpApply {
-			if u, _ := out["unchanged"].(bool); u {
-				ch.Op = OpNoop
-			} else {
-				ch.Op = OpUpdate
-			}
-		}
-		if ch.Op == OpDelete {
-			j.stuck = append(j.stuck, "delete "+ch.Kind+"/"+ch.Name)
-			res = append(res, ch)
-			continue
-		}
-		if wasApply {
-			if ch.Op == OpUpdate {
-				j.stuck = append(j.stuck, "apply "+ch.Kind+"/"+ch.Name)
-			}
-		}
-		id, _ := out["id"].(string)
-		if id == "" {
-			id = ch.live.Ref
-		}
-		if k.ByName {
-			id = ch.Name
-		}
-		c.remember(ch.Kind, ch.Name, id)
-		if !wasApply {
-			p, _ := ch.doc.Spec["write_token_to"].(string)
-			sec := p != ""
-			for _, f := range []string{"token", "generated_secret"} {
-				if s, _ := out[f].(string); s != "" {
-					sec = true
-				}
-			}
-			j.steps = append(j.steps, step{ch: ch, id: id, secret: sec && ch.Op == OpCreate})
-		}
-		// the one-time token goes to its file first, so a later failure cannot lose it
-		if p, _ := ch.doc.Spec["write_token_to"].(string); p != "" && ch.Op == OpCreate {
-			if err := saveToken(k, ch.Name, ch.doc.Spec, out); err != nil {
-				ShowOnce(secrets, ch.Kind, ch.Name, out)
-				return append(res, ch), fmt.Errorf("%s/%s: writing the token to %s: %w (printed above, store it now)", ch.Kind, ch.Name, p, err)
-			}
-		} else {
-			ShowOnce(secrets, ch.Kind, ch.Name, out)
-		}
-		res = append(res, ch)
-	}
-	if len(refused) > 0 {
-		return res, errors.Join(refused...)
-	}
-	return res, errors.Join(failed...)
 }
 
 // ShowOnce prints the secrets of a create response to w; they are never stored or shown again.

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
@@ -16,7 +18,8 @@ import (
 
 const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--verify] [--format text|markdown|json] [-f base -f overlay ...] [--secrets-file f.env] [--kinds Monitor,AlertRule] [--prune] (like diff; exit 2 with --detailed-exitcode when changes are planned)\n" +
 	"       wtctl apply -f <dir|file> [-f overlay ...] --project <id> (or --org <id> for org-only manifests) [--secrets-file f.env] [--kinds Monitor,AlertRule] [--dry-run] [--verify] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
-	"       wtctl apply ... [--commit <sha>] [--continue-on-error]   (atomic by default: a failed write rolls the run back)\n" +
+	"       wtctl apply ... [--commit <sha>] [--continue-on-error] [--no-batch]   (atomic by default: a failed write rolls the run back)\n" +
+	"       wtctl apply --recover <apply-id>   (print the one-time secrets an interrupted apply saved, once, and delete the file)\n" +
 	"       wtctl plan ... --against-empty   (as if the project held nothing: can this config build a project from scratch)\n" +
 	"       wtctl plan ... --summary   (counts per kind only)\n" +
 	"       wtctl history [--limit 20] [--json] | rollback <apply-id>\n" +
@@ -36,6 +39,8 @@ type asCodeOpts struct {
 	source, secretsFile                         string
 	overlays                                    []string // F12: later -f files, merged over file by kind + name
 	fileSet                                     bool
+	skipped                                     map[string]bool // manifests --kinds left out, for the unresolved-reference hint
+	stateDir                                    string          // where apply journals one-time secrets until it has printed them
 	dryRun, prune, pruneUnmanaged, json, verify bool
 }
 
@@ -85,17 +90,26 @@ func (o *asCodeOpts) client(fs *flag.FlagSet, args []string) (*ascode.Client, er
 		}
 	}
 	if o.project == "" && o.org == "" && accountOnly(o.file) { // creating orgs: the account has none yet
-		return ascode.NewAccount(o.api, o.key, guardedClient(0))
+		return cliClient(ascode.NewAccount(o.api, o.key, guardedClient(0)))
 	}
 	if o.project == "" && orgOnly(o.file) { // provisioning: no project exists yet
-		return ascode.NewOrgFromKey(context.Background(), o.api, o.key, o.org, guardedClient(0))
+		return ascode.NewOrgFromKey(context.Background(), o.api, o.key, o.org, guardedClient(0), ascode.RetryCLI(os.Stderr))
 	}
-	c, err := ascode.New(o.api, o.key, o.project, guardedClient(0))
+	c, err := cliClient(ascode.New(o.api, o.key, o.project, guardedClient(0)))
 	if err == nil {
 		c.RequireSecrets = true // B1: plan stops before a write that lacks a secret
 	}
 	if err == nil && o.source != "" {
 		c.ManagedBy = "config:" + o.source // A7
+	}
+	return c, err
+}
+
+// cliClient gives a new as-code client wtctl's retry policy: a 429 or 503 is waited out for up to
+// 10 minutes per call and each wait is announced on stderr.
+func cliClient(c *ascode.Client, err error) (*ascode.Client, error) {
+	if err == nil {
+		c.Retry = ascode.RetryCLI(os.Stderr)
 	}
 	return c, err
 }
@@ -174,7 +188,7 @@ func (o *asCodeOpts) plan(ctx context.Context, c *ascode.Client) ([]ascode.Chang
 	for _, w := range warns {
 		fmt.Fprintln(os.Stderr, "warning: "+w)
 	}
-	c.PruneUnmanaged = o.pruneUnmanaged
+	c.PruneUnmanaged, c.Skipped = o.pruneUnmanaged, o.skipped
 	ch, err := c.Plan(ctx, docs, o.prune)
 	ascode.WithOrigins(ch, from)
 	if o.prune && o.pruneUnmanaged && err == nil {
@@ -200,7 +214,12 @@ func (o *asCodeOpts) load() ([]ascode.Doc, map[string]map[string]string, error) 
 		}
 		docs = ascode.Overlay(docs, over, f, from)
 	}
+	all := docs
+	if o.kinds != "" {
+		all = slices.Clone(docs) // onlyKinds filters in place
+	}
 	docs, err = onlyKinds(docs, o.kinds)
+	o.skipped = ascode.LeftOut(all, docs)
 	return docs, from, err
 }
 
@@ -212,13 +231,31 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 	commit := fs.String("commit", "", "commit sha recorded with this apply (X-WT-Commit; see wtctl history)")
 	fs.Bool("atomic", true, "on a failed write, the server rolls back every write of this run (default; deletes included)")
 	cont := fs.Bool("continue-on-error", false, "keep applying past a failed write and roll nothing back; exit 1 listing the failures")
+	noBatch := fs.Bool("no-batch", false, "send one request per write even when the server has the batch endpoint (default: up to 200 writes of a kind per request)")
+	recoverID := fs.String("recover", "", "apply id of an interrupted apply: print the one-time secrets it saved, once, say which of the keys still exist, and delete the file")
 	watch := fs.Bool("watch", false, "keep running and apply again whenever the files change")
 	every := fs.Duration("interval", 5*time.Second, "how often --watch looks at the files")
 	c, err := o.client(fs, args)
 	if err != nil {
 		return err
 	}
-	c.Commit, c.ContinueOnError = *commit, *cont
+	c.Commit, c.ContinueOnError, c.NoBatch = *commit, *cont, *noBatch
+	dir, derr := watchtowerDir()
+	if *recoverID != "" {
+		if derr != nil {
+			return derr
+		}
+		return c.RecoverSecrets(ctx, dir, *recoverID, secretOut)
+	}
+	if derr == nil {
+		o.stateDir = dir
+		fmt.Fprint(os.Stderr, ascode.InterruptedNotice(dir, ""))
+	}
+	// Ctrl-C or SIGTERM ends the run through the normal failure path: the undo runs and the secrets
+	// of keys it could not delete are printed. A second signal kills; --recover then has the secrets.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() { <-ctx.Done(); stop() }()
 	if *watch {
 		// A bad edit is reported and the next good one applies: the provisioning loop of C01.
 		return watchLoop(ctx, o.file, *every, out, func(ctx context.Context) error { return o.applyOnce(ctx, c, out) })
@@ -229,6 +266,9 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 // applyOnce plans and applies the manifests one time.
 func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Writer) error {
 	c.ApplyID = ascode.NewApplyID() // one recorded apply per run (wtctl history / rollback)
+	if o.stateDir != "" {
+		c.SecretJournal = ascode.JournalPath(o.stateDir, c.ApplyID)
+	}
 	plan, err := o.plan(ctx, c)
 	if err != nil {
 		return err

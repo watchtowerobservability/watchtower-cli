@@ -41,7 +41,7 @@ func manifestMain(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	c, err := ascode.New(api, key, project, guardedClient(0))
+	c, err := cliClient(ascode.New(api, key, project, guardedClient(0)))
 	if err != nil {
 		return err
 	}

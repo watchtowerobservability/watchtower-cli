@@ -56,7 +56,7 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, fro
 	if len(docs) == 0 {
 		return fmt.Errorf("%s: no AlertRule manifests", file)
 	}
-	c, err := ascode.New(o.api, o.key, o.project, guardedClient(0))
+	c, err := cliClient(ascode.New(o.api, o.key, o.project, guardedClient(0)))
 	if err != nil {
 		return err
 	}

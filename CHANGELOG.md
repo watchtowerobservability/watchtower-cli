@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 (2026-12-19)
+
+- `apply`, `plan`, `export`, `rollback` and `--verify` wait out the API's rate limit: a `429` or `503` is retried after its `Retry-After` (seconds or an HTTP date), else with exponential backoff and jitter (up to 60 s a step, about 10 minutes per call), printing `rate limited, waiting 12s` once per wait. Creates are retried with the same `Idempotency-Key`, so nothing is created twice.
+- The rollback of a failed apply and the CLI's own undo wait out the limit the same way. The undo removes objects in reverse dependency order (a receiver before the escalation policy it uses) and tries a `409` again after the rest, so a failed apply no longer leaves a project half applied.
+- `apply` uses the batch endpoint when the server has it (`batch` in `GET /v1/meta`): the writes of each project kind go as `POST /v1/projects/{prj}/batch`, up to 200 per request, counted as one request by the rate limit. `--no-batch` (and an older server) keeps one request per write.
+- `--kinds`: when a reference names an object that is in the files but outside the subset and not in the project yet, the error says which kinds to add (`add Monitor to --kinds`). References to objects that already exist in the project resolve as before.
+- One-time secrets of created keys (`IngestKey`, `PublishableKey`, …) are printed once, at the end of a successful apply. A failed, rolled-back apply prints none and one line saying the keys it made are void.
+- One-time secrets cannot get lost: each is saved to `~/.config/watchtower/apply-<apply id>.secrets` (0600) when its key is created and the file is deleted once the secrets are printed or void. Ctrl-C / `SIGTERM` runs the undo and prints the secret of any key it could not delete. After a kill, the next `apply` or `history` says `apply <id> was interrupted: N one-time secret(s) saved`, and `wtctl apply --recover <id>` prints them once, says which keys still exist and deletes the file. An apply still running in another terminal (its process alive and its file refreshed within 30 seconds) is not reported as interrupted.
+- The waiting is the CLI's own policy. The Kubernetes operator requeues after `Retry-After` instead of sleeping (`Ready=False`, reason `RateLimited`), the Terraform provider retries within its operation's deadline and prints nothing, and imports retry for at most 30 seconds.
+
 ## 0.13.4 (2026-12-19)
 
 - `export` writes no route ids: the child routes of the routing tree no longer carry their `rte_…` ids (an update keeps the ids the project's routes already have).

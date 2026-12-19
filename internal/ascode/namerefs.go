@@ -3,6 +3,7 @@ package ascode
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -185,21 +186,46 @@ func (c *Client) resolveSigils(v any, strict bool) error {
 }
 
 // unresolved lists the references of the manifests that name nothing live and nothing the same
-// apply creates: plan stops on them before anything is written.
+// apply creates: plan stops on them before anything is written. A target that is in the files but
+// was left out of this run (--kinds; Client.Skipped) is named with the kinds to add.
 func (c *Client) unresolved(docs []Doc, want map[string]bool) error {
-	var bad []string
+	var bad, add []string
 	for i := range docs {
 		d := &docs[i]
 		for _, t := range refTargets(ByKind(d.Kind), d.Spec) {
-			if _, ok := c.ids[t]; !ok && !want[t] {
-				bad = append(bad, d.Kind+"/"+d.Metadata.Name+" -> "+t)
+			if _, ok := c.ids[t]; ok || want[t] {
+				continue
+			}
+			bad = append(bad, d.Kind+"/"+d.Metadata.Name+" -> "+t)
+			if kind, _, _ := strings.Cut(t, "/"); c.Skipped[t] && !slices.Contains(add, kind) {
+				add = append(add, kind)
 			}
 		}
 	}
-	if len(bad) > 0 {
-		return fmt.Errorf("unresolved references (declare the target or create it first): %s", strings.Join(bad, ", "))
+	if len(bad) == 0 {
+		return nil
 	}
-	return nil
+	if len(add) > 0 {
+		sort.Strings(add)
+		return fmt.Errorf("unresolved references: %s\nthe targets are in the files but outside --kinds, and not in the project: add %s to --kinds (or apply those kinds first)",
+			strings.Join(bad, ", "), strings.Join(add, ","))
+	}
+	return fmt.Errorf("unresolved references (declare the target or create it first): %s", strings.Join(bad, ", "))
+}
+
+// LeftOut names ("Kind/name") the manifests of all that are not in kept: what a --kinds subset skipped.
+func LeftOut(all, kept []Doc) map[string]bool {
+	in := map[string]bool{}
+	for _, d := range kept {
+		in[d.Kind+"/"+d.Metadata.Name] = true
+	}
+	out := map[string]bool{}
+	for _, d := range all {
+		if n := d.Kind + "/" + d.Metadata.Name; !in[n] {
+			out[n] = true
+		}
+	}
+	return out
 }
 
 // namedIDs turns `<alias>_id: <id>` fields an export reads back into `<alias>Ref: Name`.

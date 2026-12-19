@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+
+	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
 
 // historyMain is `wtctl history`: the project's recorded applies, newest first.
@@ -16,6 +19,9 @@ func historyMain(ctx context.Context, args []string, out io.Writer) error {
 	c, err := o.client(fs, args)
 	if err != nil {
 		return err
+	}
+	if dir, err := watchtowerDir(); err == nil {
+		fmt.Fprint(os.Stderr, ascode.InterruptedNotice(dir, ""))
 	}
 	rows, err := c.Applies(ctx, *limit)
 	if err != nil {
