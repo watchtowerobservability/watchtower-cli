@@ -138,8 +138,27 @@ func schemaMain(ctx context.Context, args []string, out io.Writer) error {
 	api := fs.String("api", apiEnv(), "API base URL; default $WT_API_URL")
 	file := fs.String("openapi", "", "OpenAPI document to derive from (offline)")
 	kind := fs.String("kind", "", "print only this kind's spec schema")
+	examples := fs.Bool("examples", false, "print manifest syntax examples instead (MonitorDefaults, defaults:/generate:, overlays, StatusPage forEach, Dashboard fromTemplate, git-sync, Coolify deploy source); with --kind only that kind's; offline")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\nusage: wtctl schema [--openapi openapi.json] [--kind Monitor]", err)
+		return fmt.Errorf("%w\nusage: wtctl schema [--openapi openapi.json] [--kind Monitor] [--examples]", err)
+	}
+	if *examples {
+		name := ""
+		if k := ascode.ByKind(ascode.PartKind(*kind)); k != nil {
+			name = k.Name
+		} else if *kind != "" {
+			name = *kind // StatusPage is no kind of its own
+		}
+		found := ascode.ExamplesOf(name)
+		if len(found) == 0 {
+			return fmt.Errorf("no example for kind %q; `wtctl schema --examples` lists all", *kind)
+		}
+		for _, e := range found {
+			if _, err := fmt.Fprintln(out, e.Text()); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	var doc map[string]any
 	if *file != "" {

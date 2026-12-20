@@ -43,8 +43,11 @@ func (f *fakeAPI) write(method, rel string, body map[string]any) (int, json.RawM
 		body["id"] = fmt.Sprintf("%s_%d", rel[:3], f.seq)
 		f.items[rel] = append(f.items[rel], body)
 		out := map[string]any{"id": body["id"]}
-		if rel == "credentials" {
+		switch {
+		case rel == "credentials", strings.HasSuffix(rel, "/api-keys"), strings.HasSuffix(rel, "/keys"):
 			out["token"] = "tok_secret"
+		case rel == "change-sources":
+			out["secret"] = "cs_secret"
 		}
 		b, _ := json.Marshal(out)
 		return http.StatusCreated, b
@@ -68,7 +71,14 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"features": f.features})
 		return
 	}
+	if r.URL.Path == "/v1/projects/prj_t" {
+		fmt.Fprint(w, `{"id":"prj_t","org_id":"org_t"}`)
+		return
+	}
 	rel, ok := strings.CutPrefix(r.URL.Path, "/v1/projects/prj_t/")
+	if !ok && strings.HasPrefix(r.URL.Path, "/v1/orgs/org_t/") { // a route of the project's org, named whole like an op path
+		rel, ok = r.URL.Path, true
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return

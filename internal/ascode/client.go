@@ -72,8 +72,14 @@ type Client struct {
 
 	features []string   // GET /v1/meta features, fetched once (non-nil once asked)
 	rec      *[]batchOp // set while apply collects a write for a batch instead of sending it
-	// recIfMatch: a collected write may carry If-Match (an op of `POST applies` takes if_match; /batch does not)
-	recIfMatch bool
+	// recAsync: the writes are collected as ops of `POST applies`. Such an op may carry If-Match
+	// (if_match; /batch has none), and a change may be several ops: a request that reads the answer
+	// of an earlier one gets `$result:<index>.<field>` references, counted from recBase.
+	recAsync bool
+	recBase  int
+	// WaitDocs are the manifests `--wait` was given: on a machine that did not start the apply they
+	// name the objects of its secrets and the write_token_to file of each key.
+	WaitDocs []Doc
 	// StateDir is where a server-side apply journals the one-time secrets it reveals (JournalPath)
 	// before printing them; "" = not journaled.
 	StateDir string
@@ -183,22 +189,6 @@ func (c *Client) do(ctx context.Context, method, rel string, body, out any) erro
 // A 429 or 503 is waited out as c.Retry allows and sent again, a POST under one Idempotency-Key for
 // all its tries; what the policy does not cover is returned as *RateLimited.
 func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]string, body, out any) error {
-	if c.rec != nil && method != http.MethodGet { // batch.go: the write is collected, not sent
-		im, onlyIM := hdr["If-Match"]
-		if len(hdr) > 0 && !(c.recIfMatch && onlyIM && len(hdr) == 1) || strings.HasPrefix(rel, "/v1/") || strings.ContainsAny(rel, "{?") {
-			return errNoBatch
-		}
-		*c.rec = append(*c.rec, batchOp{Method: method, Path: rel, Body: body, IfMatch: im})
-		return nil
-	}
-	var raw []byte
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		raw = b
-	}
 	if strings.Contains(rel, "{org}") {
 		if c.Org == "" && c.Project != "" { // a project client finds its org once
 			var pr struct {
@@ -213,6 +203,27 @@ func (c *Client) Do(ctx context.Context, method, rel string, hdr map[string]stri
 			return errors.New("org-scoped resource needs an org id")
 		}
 		rel = strings.ReplaceAll(rel, "{org}", url.PathEscape(c.Org))
+	}
+	if c.rec != nil && method != http.MethodGet { // batch.go: the write is collected, not sent
+		im, onlyIM := hdr["If-Match"]
+		if len(hdr) > 0 && !(c.recAsync && onlyIM && len(hdr) == 1) || strings.ContainsAny(rel, "{?") ||
+			// an op of `POST applies` may be a route of the project's own org; nothing else leaves the project
+			strings.HasPrefix(rel, "/v1/") && !(c.recAsync && c.Org != "" && strings.HasPrefix(rel, "/v1/orgs/"+url.PathEscape(c.Org)+"/")) {
+			return errNoBatch
+		}
+		if n := c.recBase + len(*c.rec); c.recAsync && out != nil { // the server fills these in when the op has run
+			_ = json.Unmarshal(fmt.Appendf(nil, `{"id":%q,"version":%q}`, resultRef(n), fmt.Sprintf("$result:%d.version", n)), out)
+		}
+		*c.rec = append(*c.rec, batchOp{Method: method, Path: rel, Body: body, IfMatch: im})
+		return nil
+	}
+	var raw []byte
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		raw = b
 	}
 	u := strings.TrimRight(c.API.Server, "/") + "/v1/projects/" + url.PathEscape(c.Project) + "/" + rel
 	if strings.HasPrefix(rel, "/v1/") { // an absolute API path such as /v1/me

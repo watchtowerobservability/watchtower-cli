@@ -29,6 +29,9 @@ func splitSaKey(name string) (account, key string, err error) {
 
 // accountID is the id of the live service account called name.
 func (saKeyOps) accountID(ctx context.Context, c *Client, name string) (string, error) {
+	if id := c.ids["ServiceAccount/"+name]; id != "" { // also one this apply creates
+		return id, nil
+	}
 	accounts, err := c.List(ctx, ByKind("ServiceAccount"))
 	if err != nil {
 		return "", err

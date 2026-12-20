@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ type asyncFake struct {
 	status   string
 	failed   map[string]any
 	ids      []any
+	outs     []map[string]any // the answer of each op that ran
 	secrets  []map[string]any
 	resume   []string // "resume" of each POST applies
 	applyIDs []string // X-WT-Apply-Id of each write that is not a POST applies
@@ -36,13 +38,14 @@ type asyncFake struct {
 
 const srvApply = "apl_srv1"
 
-// fill replaces the `$result:<n>.id` strings of v by the id op n created.
+// fill replaces the `$result:<n>.<field>` strings of v by that field of op n's answer.
 func (a *asyncFake) fill(v any) any {
 	switch x := v.(type) {
 	case string:
-		var n int
-		if _, err := fmt.Sscanf(x, "$result:%d.id", &n); err == nil && n < len(a.ids) {
-			return a.ids[n]
+		if m := resultRe.FindStringSubmatch(x); m != nil {
+			if n, _ := strconv.Atoi(m[1]); n < len(a.outs) {
+				return a.outs[n][m[2]]
+			}
 		}
 	case map[string]any:
 		for k, e := range x {
@@ -56,6 +59,17 @@ func (a *asyncFake) fill(v any) any {
 	return v
 }
 
+var resultRe = regexp.MustCompile(`^\$result:(\d+)\.(\w+)$`)
+
+// fillPath is fill for each segment of an op path.
+func (a *asyncFake) fillPath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		segs[i] = fmt.Sprint(a.fill(seg))
+	}
+	return strings.Join(segs, "/")
+}
+
 func withAsync(f *fakeAPI) *asyncFake {
 	a := &asyncFake{f: f, keys: map[string]bool{}}
 	f.early = func(w http.ResponseWriter, r *http.Request, rel string) bool {
@@ -66,19 +80,25 @@ func withAsync(f *fakeAPI) *asyncFake {
 				w.WriteHeader(http.StatusPreconditionRequired)
 				return true
 			}
-			if !a.keys[key] {
+			replayed := a.keys[key]
+			if !replayed {
 				var in struct {
 					Ops    []batchOp `json:"ops"`
 					Resume string    `json:"resume"`
 				}
 				raw, _ := io.ReadAll(r.Body)
 				_ = json.Unmarshal(raw, &in)
-				a.keys[key], a.ops, a.done, a.status, a.ids = true, in.Ops, 0, "running", nil
+				if len(in.Ops) == 0 { // a new key with no ops
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					fmt.Fprint(w, `{"detail":"ops must hold 1 to 2000 operations (got 0)"}`)
+					return true
+				}
+				a.keys[key], a.ops, a.done, a.status, a.ids, a.outs = true, in.Ops, 0, "running", nil, nil
 				a.posts++
 				a.resume = append(a.resume, in.Resume)
 			}
 			w.WriteHeader(http.StatusAccepted)
-			fmt.Fprintf(w, `{"apply_id":%q,"status":"running","total":%d}`, srvApply, len(a.ops))
+			fmt.Fprintf(w, `{"apply_id":%q,"status":%q,"total":%d,"replayed":%v}`, srvApply, a.status, len(a.ops), replayed)
 			return true
 		case r.Method == http.MethodGet && rel == "applies/"+srvApply && r.URL.Query().Get("reveal") == "secrets":
 			_ = json.NewEncoder(w).Encode(map[string]any{"secrets": a.secrets})
@@ -92,15 +112,22 @@ func withAsync(f *fakeAPI) *asyncFake {
 				}
 				op := a.ops[a.done]
 				body, _ := a.fill(op.Body).(map[string]any)
-				st, b := f.write(op.Method, op.Path, body)
+				path := a.fillPath(op.Path)
+				st, b := f.write(op.Method, path, body)
 				if st >= 400 {
 					a.status, a.failed = "failed", map[string]any{"index": a.done, "status": st, "body": json.RawMessage(b)}
 					break
 				}
 				var out map[string]any
 				_ = json.Unmarshal(b, &out)
-				if tok, ok := out["token"]; ok {
-					a.secrets = append(a.secrets, map[string]any{"index": a.done, "kind": op.Path, "object": out["id"], "field": "token", "value": tok})
+				if strings.HasSuffix(path, "/versions") {
+					out["version"] = float64(1)
+				}
+				a.outs = append(a.outs, out)
+				for _, field := range []string{"token", "secret"} { // named below the org, like the server
+					if v, ok := out[field]; ok {
+						a.secrets = append(a.secrets, map[string]any{"index": a.done, "kind": strings.TrimPrefix(op.Path, "/v1/orgs/org_t/"), "object": out["id"], "field": field, "value": v})
+					}
 				}
 				a.ids = append(a.ids, body["id"])
 				a.done++
@@ -269,7 +296,7 @@ func TestAsyncApplyRevealsOneTimeSecretsOnce(t *testing.T) {
 	if _, err := c.WaitApply(ctx, srvApply, time.Second, &shown, nil); err != nil {
 		t.Fatal(err)
 	}
-	want := "IngestKey/cre_1: token tok_secret (shown once; store it now)\nIngestKey/cre_2: token tok_secret (shown once; store it now)\n"
+	want := "IngestKey/k1: token tok_secret (shown once; store it now)\nIngestKey/k2: token tok_secret (shown once; store it now)\n"
 	if shown.String() != want {
 		t.Fatalf("shown %q", shown.String())
 	}
@@ -279,42 +306,6 @@ func TestAsyncApplyRevealsOneTimeSecretsOnce(t *testing.T) {
 	shown.Reset()
 	if _, err := c.WaitApply(ctx, srvApply, time.Second, &shown, nil); err != nil || shown.Len() != 0 {
 		t.Fatalf("a second wait shows nothing: %q, %v", shown.String(), err)
-	}
-}
-
-// A write that cannot be one op (here: a key whose token goes to a file) is an ordinary request
-// under the same apply id, in plan order: the ops before it finish first, the ops after resume it.
-func TestAsyncApplyRunsOrdinaryRequestsInOrderUnderOneApply(t *testing.T) {
-	f, c := fake(t, "async_apply")
-	a := withAsync(f)
-	tok := filepath.Join(t.TempDir(), "k1.env")
-	plan := planOf(t, c, "Environment prod {}", "IngestKey k1 {env: prod, scopes: [ingest:logs], write_token_to: "+tok+"}", "Monitor m1 {kind: http}")
-	st, err := async(c, plan, "key-1", "", io.Discard)
-	if err != nil || st.ApplyID != srvApply || st.Status != "running" || st.Total != 1 {
-		t.Fatalf("%+v, %v", st, err)
-	}
-	if got := f.writes(); got != "POST applies, POST credentials, POST applies" {
-		t.Fatalf("writes: %s", got)
-	}
-	key := f.items["credentials"][0]
-	if key["env_id"] != f.items["environments"][0]["id"] || key["env_id"] == nil {
-		t.Fatalf("the key names env %v, prod is %v", key["env_id"], f.items["environments"][0]["id"])
-	}
-	if len(a.applyIDs) != 1 || a.applyIDs[0] != srvApply || a.resume[0] != "" || a.resume[1] != srvApply {
-		t.Fatalf("one apply id for all of it: header %v, resume %v", a.applyIDs, a.resume)
-	}
-	if f.keys[0] == f.keys[2] || f.keys[0] != "key-1" {
-		t.Fatalf("each POST applies needs its own key, the first the caller's: %v", f.keys)
-	}
-	if b, err := os.ReadFile(tok); err != nil || !strings.Contains(string(b), "tok_secret") {
-		t.Fatalf("token file: %q, %v", b, err)
-	}
-	// a plan that starts with an ordinary request opens the apply itself; the ops resume it
-	f2, c2 := fake(t, "async_apply")
-	a2 := withAsync(f2)
-	st, err = async(c2, planOf(t, c2, "IngestKey k1 {scopes: [ingest:logs], write_token_to: "+tok+"}", "Monitor m1 {kind: http}"), "", "", io.Discard)
-	if err != nil || len(a2.applyIDs) != 1 || !strings.HasPrefix(a2.applyIDs[0], "apl_") || a2.resume[0] != a2.applyIDs[0] {
-		t.Fatalf("%+v, %v: header %v, resume %v", st, err, a2.applyIDs, a2.resume)
 	}
 }
 

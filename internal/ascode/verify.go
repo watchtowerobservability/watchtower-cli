@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -111,6 +112,29 @@ func window(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
+// tooManyEvals is the API's refusal of a backtest range ("the range holds more than 8640 evaluations").
+var tooManyEvals = regexp.MustCompile(`more than (\d+) evaluations`)
+
+// FitWindow is the window to try a backtest with after the API refused win for holding too many
+// evaluations: what the cap in the refusal allows at the rule's interval (everyS seconds; 0 =
+// unknown), else half of win. ok is false for any other error, or when nothing shorter is left.
+func FitWindow(err error, everyS float64, win time.Duration) (fit time.Duration, ok bool) {
+	if err == nil {
+		return 0, false
+	}
+	m := tooManyEvals.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0, false
+	}
+	limit, _ := strconv.Atoi(m[1])
+	fit = time.Duration(float64(limit) * everyS * float64(time.Second))
+	if fit <= 0 || fit >= win {
+		fit = win / 2
+	}
+	fit = fit.Truncate(time.Second)
+	return fit, fit > 0
+}
+
 // backtest returns the passing result ("would have fired 3 times in 7d, limit 5: ok") or problems.
 func (c *Client) backtest(ctx context.Context, ch Change) (string, []string) {
 	bt, _ := ch.doc.Spec["backtest"].(map[string]any)
@@ -119,7 +143,8 @@ func (c *Client) backtest(ctx context.Context, ch Change) (string, []string) {
 	}
 	where := "AlertRule/" + ch.Name + " backtest"
 	ws, _ := bt["window"].(string)
-	if ws == "" {
+	fit := ws == "" // the default window shrinks to what the rule's interval allows
+	if fit {
 		ws = "7d"
 	}
 	win, err := window(ws)
@@ -149,8 +174,21 @@ func (c *Client) backtest(ctx context.Context, ch Change) (string, []string) {
 		FiringCount int  `json:"firing_count"`
 		Incomplete  bool `json:"incomplete"`
 	}
-	if err := c.do(ctx, http.MethodPost, "alert-rules:backtest", body, &out); err != nil {
-		return "", []string{fmt.Sprintf("%s: %v", where, err)}
+	every, _ := spec["every_s"].(float64)
+	if n, isInt := spec["every_s"].(int); isInt {
+		every = float64(n)
+	}
+	for {
+		err := c.do(ctx, http.MethodPost, "alert-rules:backtest", body, &out)
+		if err == nil {
+			break
+		}
+		short, ok := FitWindow(err, every, win)
+		if !fit || !ok {
+			return "", []string{fmt.Sprintf("%s: %v", where, err)}
+		}
+		win, ws = short, short.String()
+		body["from"] = to.Add(-win).Format(time.RFC3339)
 	}
 	if float64(out.FiringCount) > maxF {
 		return "", []string{fmt.Sprintf("%s: would have fired %d times in %s, limit %v: over", where, out.FiringCount, ws, maxF)}

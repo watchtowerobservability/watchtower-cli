@@ -88,27 +88,202 @@
       "type": "object"
     },
     "Monitor": {
-      "allOf": [
-        {
-          "$ref": "#/components/schemas/MonitorSpec"
+      "additionalProperties": false,
+      "description": "Everything about a monitor that a user sets.",
+      "properties": {
+        "alert": {
+          "description": "Whether alerting is enabled for this monitor (default true): config, not current state.\nTrue creates the managed alert rule; read `status` for whether the monitor is up or down.",
+          "type": "boolean"
         },
-        {
-          "properties": {
-            "slo": {
-              "description": "Create the monitor's SLO in the same call: `true` for the defaults, or the body of `POST .../monitors/{monitor}/slo`. The 201 answer carries it under `slo`, or its error under `slo_error` (the monitor is kept).",
-              "oneOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "$ref": "#/components/schemas/AutoSloBody"
-                }
-              ]
-            }
+        "alert_kind": {
+          "$ref": "#/components/schemas/AlertKind",
+          "description": "What the managed rule watches (default `check_failed`: the round fails quorum). A\nheartbeat always uses `check_failed`."
+        },
+        "assertions": {
+          "description": "Gatus-style conditions, for example `[STATUS] == 200`. All must hold.",
+          "items": {
+            "type": "string"
           },
-          "type": "object"
+          "type": "array"
+        },
+        "availability_window_s": {
+          "description": "`availability`: the window in seconds, 300 to 86400 (default 3600).",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "config": {
+          "$ref": "#/components/schemas/MonitorConfigDoc",
+          "description": "Driver config, by `kind`: `MonitorHttpConfig`, `MonitorTcpConfig`, `MonitorDnsConfig`,\n`MonitorTlsConfig` or `MonitorHeartbeatConfig` (the other kinds take their driver's\nfields). `http` for example: `url`, `method`, `headers`, `body`, `max_redirects` (0 to\n10), `tls_verify`, `ip_version` (`4` or `6`), `auth`. An unknown key is a 422 that lists\nthe accepted ones. Credentials never go here."
+        },
+        "consecutive_failures": {
+          "description": "Alert config, not live state (read `status`): with `alert_kind` `consecutive_failures`, the failed\nrounds in a row that fire the alert, 2 to 100 (default 3).",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "declare_incident": {
+          "description": "Open an incident, linked to the monitor, when the rule fires.",
+          "type": "boolean"
+        },
+        "degraded_ms": {
+          "description": "A passing check slower than this is degraded, not down.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "deploy_canary": {
+          "description": "Opt in to the deploy canary (default false): after a deploy marker (`change_events` kind\n`deploy`) lands, the monitor runs every 10 s for 5 minutes (below the plan's\n`check_min_interval_s` on purpose, so use it on monitors that tolerate the load). The\nresults are flagged `canary` and still alert; uptime leaves them out. The running canary\nshows as `canary` on the monitor.",
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "env_id": {
+          "type": "string"
+        },
+        "escalation_policy_id": {
+          "description": "Escalation policy (`esc_...`) the alert follows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interval_s": {
+          "description": "10 to 86400 (default 60).",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "One of the check kinds, `heartbeat` included (see the `MonitorHeartbeatConfig` schema for\nits config).",
+          "type": "string"
+        },
+        "locations": {
+          "description": "Probe locations, at most 10 (default `[\"default\"]`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "min_availability_pct": {
+          "description": "`availability`: alert below this percent of up results, 50 to 99.999 (default 99).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "description": "`manual` (default) or `suggested`: accepted from a coverage or crawl recommendation. The\nfirst 5 suggested monitors of a project do not count toward the plan's `checks` cap. Set\non create; ignored on update.",
+          "type": "string"
+        },
+        "quorum": {
+          "$ref": "#/components/schemas/Quorum"
+        },
+        "recovery_threshold": {
+          "description": "Successful rounds in a row that resolve a firing alert, 1 to 100 (default 1). Applies to\nevery `alert_kind` of a probed check; a heartbeat sets its own in its config.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "regression_factor": {
+          "description": "`performance_regression`: alert when the phase is this many times slower than its last\nday's mean, 1.1 to 20 (default 2).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "regression_phase": {
+          "description": "`performance_regression`: `dns`, `connect`, `tls`, `ttfb` or `total` (default).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "renotify_s": {
+          "description": "Re-notify an open alert every this many seconds (60 to 604800); a rule label for routes.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retry": {
+          "$ref": "#/components/schemas/Retry"
+        },
+        "service": {
+          "description": "Catalog service the monitor belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Severity",
+              "description": "Severity of the managed rule (default `high`)."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slo": {
+          "description": "Create the monitor's SLO in the same call: `true` for the defaults, or the body of `POST .../monitors/{monitor}/slo`. The 201 answer carries it under `slo`, or its error under `slo_error` (the monitor is kept).",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/components/schemas/AutoSloBody"
+            }
+          ]
+        },
+        "stop_after": {
+          "description": "Stop notifying after this many notifications (1 to 100); a rule label like `renotify_s`.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "description": "100 to 60000 (browser: 120000) and at most the interval (default 10000).",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
         }
-      ]
+      },
+      "required": [
+        "env_id",
+        "name",
+        "kind",
+        "config"
+      ],
+      "type": "object"
+    },
+    "MonitorDefaults": {
+      "$ref": "#/components/schemas/MonitorDefaultsBody"
     },
     "NotificationRule": {
       "type": "object"
@@ -2928,6 +3103,31 @@
           }
         ]
       },
+      "MonitorDefaultsBody": {
+        "additionalProperties": false,
+        "properties": {
+          "match": {
+            "type": "object"
+          },
+          "overrides": {
+            "items": {
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "set": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "match",
+          "set"
+        ],
+        "type": "object"
+      },
       "MonitorDnsConfig": {
         "additionalProperties": false,
         "description": "`kind: dns`.",
@@ -3136,190 +3336,6 @@
         ],
         "type": "object"
       },
-      "MonitorSpec": {
-        "additionalProperties": false,
-        "description": "Everything about a monitor that a user sets.",
-        "properties": {
-          "alert": {
-            "description": "Whether alerting is enabled for this monitor (default true): config, not current state.\nTrue creates the managed alert rule; read `status` for whether the monitor is up or down.",
-            "type": "boolean"
-          },
-          "alert_kind": {
-            "$ref": "#/components/schemas/AlertKind",
-            "description": "What the managed rule watches (default `check_failed`: the round fails quorum). A\nheartbeat always uses `check_failed`."
-          },
-          "assertions": {
-            "description": "Gatus-style conditions, for example `[STATUS] == 200`. All must hold.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "availability_window_s": {
-            "description": "`availability`: the window in seconds, 300 to 86400 (default 3600).",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "config": {
-            "$ref": "#/components/schemas/MonitorConfigDoc",
-            "description": "Driver config, by `kind`: `MonitorHttpConfig`, `MonitorTcpConfig`, `MonitorDnsConfig`,\n`MonitorTlsConfig` or `MonitorHeartbeatConfig` (the other kinds take their driver's\nfields). `http` for example: `url`, `method`, `headers`, `body`, `max_redirects` (0 to\n10), `tls_verify`, `ip_version` (`4` or `6`), `auth`. An unknown key is a 422 that lists\nthe accepted ones. Credentials never go here."
-          },
-          "consecutive_failures": {
-            "description": "Alert config, not live state (read `status`): with `alert_kind` `consecutive_failures`, the failed\nrounds in a row that fire the alert, 2 to 100 (default 3).",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "declare_incident": {
-            "description": "Open an incident, linked to the monitor, when the rule fires.",
-            "type": "boolean"
-          },
-          "degraded_ms": {
-            "description": "A passing check slower than this is degraded, not down.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "deploy_canary": {
-            "description": "Opt in to the deploy canary (default false): after a deploy marker (`change_events` kind\n`deploy`) lands, the monitor runs every 10 s for 5 minutes (below the plan's\n`check_min_interval_s` on purpose, so use it on monitors that tolerate the load). The\nresults are flagged `canary` and still alert; uptime leaves them out. The running canary\nshows as `canary` on the monitor.",
-            "type": "boolean"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "env_id": {
-            "type": "string"
-          },
-          "escalation_policy_id": {
-            "description": "Escalation policy (`esc_...`) the alert follows.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "interval_s": {
-            "description": "10 to 86400 (default 60).",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "kind": {
-            "description": "One of the check kinds, `heartbeat` included (see the `MonitorHeartbeatConfig` schema for\nits config).",
-            "type": "string"
-          },
-          "locations": {
-            "description": "Probe locations, at most 10 (default `[\"default\"]`).",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "min_availability_pct": {
-            "description": "`availability`: alert below this percent of up results, 50 to 99.999 (default 99).",
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "origin": {
-            "description": "`manual` (default) or `suggested`: accepted from a coverage or crawl recommendation. The\nfirst 5 suggested monitors of a project do not count toward the plan's `checks` cap. Set\non create; ignored on update.",
-            "type": "string"
-          },
-          "quorum": {
-            "$ref": "#/components/schemas/Quorum"
-          },
-          "recovery_threshold": {
-            "description": "Successful rounds in a row that resolve a firing alert, 1 to 100 (default 1). Applies to\nevery `alert_kind` of a probed check; a heartbeat sets its own in its config.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "regression_factor": {
-            "description": "`performance_regression`: alert when the phase is this many times slower than its last\nday's mean, 1.1 to 20 (default 2).",
-            "format": "double",
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "regression_phase": {
-            "description": "`performance_regression`: `dns`, `connect`, `tls`, `ttfb` or `total` (default).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "renotify_s": {
-            "description": "Re-notify an open alert every this many seconds (60 to 604800); a rule label for routes.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "retry": {
-            "$ref": "#/components/schemas/Retry"
-          },
-          "service": {
-            "description": "Catalog service the monitor belongs to.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "severity": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Severity",
-                "description": "Severity of the managed rule (default `high`)."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "stop_after": {
-            "description": "Stop notifying after this many notifications (1 to 100); a rule label like `renotify_s`.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "timeout_ms": {
-            "description": "100 to 60000 (browser: 120000) and at most the interval (default 10000).",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "env_id",
-          "name",
-          "kind",
-          "config"
-        ],
-        "type": "object"
-      },
       "MonitorTcpConfig": {
         "additionalProperties": false,
         "description": "`kind: tcp`.",
@@ -3513,8 +3529,15 @@
       "NewCiSourceRequest": {
         "additionalProperties": false,
         "properties": {
+          "mapping": {
+            "description": "Deploy hooks only: `{\"service\": \"/ptr or literal\", \"release\": \"/ptr\", \"status\": \"/ptr\",\n\"env\": \"/ptr\", \"success_values\": [\"success\"]}`. A value starting with `/` is a JSON\npointer into the body. Required for `generic` (service and release); optional overrides\nfor `coolify`.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "provider": {
-            "description": "`github`, `gitlab`, `buildkite`, `circleci`, `jenkins`, `azure`, `bitbucket` or\n`codepipeline`.",
+            "description": "`github`, `gitlab`, `buildkite`, `circleci`, `jenkins`, `azure`, `bitbucket`,\n`codepipeline`, or a deploy hook: `coolify` (Coolify deployment notifications) or\n`generic` (any \"deploy finished\" webhook, read through `mapping`).",
             "type": "string"
           },
           "repo": {
@@ -3594,6 +3617,13 @@
               "null"
             ]
           },
+          "fromTemplate": {
+            "description": "A key from `GET …/dashboard-templates`: the spec is built from it (any `spec` is replaced).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "description": "`dashboard` (default) or `notebook`.",
             "type": [
@@ -3601,9 +3631,19 @@
               "null"
             ]
           },
+          "service": {
+            "description": "The template's service parameter.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "spec": {
-            "description": "Dashboard spec v1. Stored verbatim too, so GET returns the same key order. Its JSON Schema\nis at `GET /v1/projects/{prj}/dashboards/spec-schema`.",
-            "type": "object"
+            "description": "Dashboard spec v1. Stored verbatim too, so GET returns the same key order. Its JSON Schema\nis at `GET /v1/projects/{prj}/dashboards/spec-schema`. Required unless `fromTemplate`.",
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "title": {
             "description": "Also accepted as `name`, the display-name field most other create APIs use (B14).",
@@ -3611,8 +3651,7 @@
           }
         },
         "required": [
-          "title",
-          "spec"
+          "title"
         ],
         "type": "object"
       },
@@ -3712,15 +3751,40 @@
               "null"
             ]
           },
+          "ephemeral": {
+            "description": "A scratch project to test config against: deleted after `ttl_s`, notifications are dry\nruns (recorded, never sent), not counted toward plan limits; the response carries a\nproject-admin key for it under `ephemeral` (shown once).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
+          "rate_limit_test": {
+            "description": "Only with `ephemeral: true` (422 otherwise): every request on the project's routes is\nalso counted in a `project_test` bucket of 2 requests/s, burst 5, so a client can see a\n429 and its `Retry-After` on purpose. Apply writes count too; a rollback does not.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "slug": {
-            "type": "string"
+            "description": "2 to 40 chars of `a-z`, `0-9` and `-`. Left out: made from `name` (lowercase, other\ncharacters become `-`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ttl_s": {
+            "description": "Lifetime of an ephemeral project in seconds: 300 to 604800, default 7200.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
-          "slug",
           "name"
         ],
         "type": "object"
@@ -4763,6 +4827,13 @@
             "description": "`rte_` + 26 lowercase Crockford base32 characters, unique within the tree. Omit it on a new\nroute and the server mints one; send the returned id back to keep it stable.",
             "pattern": "^rte_[0-9a-hjkmnp-tv-z]{26}$",
             "type": "string"
+          },
+          "key": {
+            "description": "A stable name for the route, chosen by its author (config as code matches routes by it).\nStored as given; it does not affect matching.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "matchers": {
             "items": {
@@ -8121,6 +8192,16 @@
     {
       "properties": {
         "kind": {
+          "const": "MonitorDefaults"
+        },
+        "spec": {
+          "$ref": "#/$defs/MonitorDefaults"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
           "const": "Slo"
         },
         "spec": {
@@ -8395,6 +8476,7 @@
         "MaintenanceWindow",
         "ManagedRuleOverride",
         "Monitor",
+        "MonitorDefaults",
         "NotificationRule",
         "OrgSso",
         "Organization",

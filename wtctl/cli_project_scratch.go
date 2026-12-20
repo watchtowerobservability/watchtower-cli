@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
 )
 
 const projectUsage = `usage: wtctl project create --ephemeral [--ttl 2h] --name <name> [--slug s] [--org org_...]   (scratch project: deleted at its TTL, notifications are dry runs, prints its id and a key once)
@@ -72,6 +74,9 @@ func projectMain(ctx context.Context, args []string, out io.Writer) error {
 		u := strings.TrimRight(o.api, "/") + "/v1/projects/" + url.PathEscape(pos[0])
 		if err := call(ctx, "DELETE", u, o.key, nil, nil); err != nil {
 			return err
+		}
+		if dir, derr := watchtowerDir(); derr == nil { // its rate-limit hits (`wtctl status`) go with it
+			_ = os.Remove(ascode.RateHitsPath(dir, pos[0]))
 		}
 		_, err = fmt.Fprintf(out, "deleted %s\n", pos[0])
 		return err

@@ -68,9 +68,11 @@ func (c Change) String() string {
 // Plan compares the manifests with the live project. With prune, live resources of the manifests'
 // kinds that no manifest names are planned for deletion.
 func (c *Client) Plan(ctx context.Context, docs []Doc, prune bool) ([]Change, error) {
-	docs, err := orderDocs(docs)
+	// forEach first: the monitors a status page picks by tag are references like any other, so a
+	// monitor this apply creates is written before the routing that names it
+	docs, err := c.resolveForEach(ctx, docs)
 	if err == nil {
-		docs, err = c.resolveForEach(ctx, docs)
+		docs, err = orderDocs(docs)
 	}
 	if err != nil {
 		return nil, err
@@ -219,15 +221,21 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 			}
 		}
 	}
+	// What an earlier run of this apply saved and never printed (it was killed; this run resumes
+	// it): printed with this run's secrets, so the journal is not deleted over them.
+	var prior []SecretEntry
 	if c.SecretJournal != "" && !dry { // the journal shows this apply is alive until it has dealt with its secrets
+		prior, _ = readSecrets(c.SecretJournal)
 		defer heartbeat(c.SecretJournal)()
 	}
 	var j journal
 	res, err := c.apply(ctx, plan, dry, secrets, &j)
+	priorVoid := false // the server undid the whole apply, the earlier run's keys included
 	switch {
 	case err == nil || dry || c.ContinueOnError || c.NoRollback:
 	case c.ApplyID != "": // atomic: the server undoes every write of this run, deletes included
 		if msg, rerr := c.RollbackApply(context.WithoutCancel(ctx), c.ApplyID); rerr == nil {
+			priorVoid = true
 			err = fmt.Errorf("%w\n%s", err, msg)
 			for i := range j.steps {
 				j.steps[i].void = j.steps[i].secret
@@ -241,12 +249,26 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 	// The one-time secrets are shown once, at the end, and only for keys that still exist.
 	var void []string
 	unshown := false // a secret nobody was shown (no writer): its journal stays for --recover
+	for _, e := range prior {
+		switch {
+		case priorVoid:
+			void = append(void, e.Kind+"/"+e.Name)
+		case secrets == nil:
+			unshown = true
+		default:
+			if _, werr := fmt.Fprintf(secrets, "%s/%s: %s %s (shown once; store it now)\n", e.Kind, e.Name, e.Field, e.Value); werr != nil {
+				unshown = true
+			}
+		}
+	}
 	for _, s := range j.steps {
 		switch {
 		case s.void:
 			void = append(void, s.ch.Kind+"/"+s.ch.Name)
 		case s.note != "" && secrets != nil:
-			_, _ = io.WriteString(secrets, s.note)
+			if _, werr := io.WriteString(secrets, s.note); werr != nil {
+				unshown = true // the writer is gone: the journal keeps it for --recover
+			}
 		case s.note != "":
 			unshown = true
 		}

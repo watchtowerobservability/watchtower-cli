@@ -27,8 +27,14 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 	}
 	now := time.Now().UTC()
 	from := now.Add(-time.Duration(since))
+	fit := true // the default window shrinks to the evaluation cap; one the caller named is kept
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "since" || f.Name == "window" {
+			fit = false
+		}
+	})
 	if _, serr := os.Stat(pos[0]); serr == nil { // a manifest file or directory
-		return backtestFile(ctx, base, o, pos[0], from, now, out)
+		return backtestFile(ctx, base, o, pos[0], backtestRange{from, now, fit}, out)
 	}
 	id, _, err := findRule(ctx, base, o.key, pos[0])
 	if err != nil {
@@ -39,11 +45,17 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 		return err
 	}
 	body := map[string]any{"rule_id": id, "from": from.Format(time.RFC3339), "to": now.Format(time.RFC3339)}
-	return backtestRun(ctx, base, o, pos[0], body, out)
+	return backtestRun(ctx, base, o, pos[0], body, fit, out)
+}
+
+// backtestRange is the replayed range; fit: it is the default and may shrink to the evaluation cap.
+type backtestRange struct {
+	from, to time.Time
+	fit      bool
 }
 
 // backtestFile backtests the AlertRule manifests of a file or directory, names resolved like plan.
-func backtestFile(ctx context.Context, base string, o *apiOpts, file string, from, to time.Time, out io.Writer) error {
+func backtestFile(ctx context.Context, base string, o *apiOpts, file string, r backtestRange, out io.Writer) error {
 	docs, err := ascode.LoadDocs(file)
 	if err != nil {
 		return err
@@ -70,8 +82,8 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, fro
 		if err != nil {
 			return fmt.Errorf("AlertRule/%s: %w", ch.Name, err)
 		}
-		body := map[string]any{"rule": rule, "from": from.Format(time.RFC3339), "to": to.Format(time.RFC3339)}
-		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, out); err != nil {
+		body := map[string]any{"rule": rule, "from": r.from.Format(time.RFC3339), "to": r.to.Format(time.RFC3339)}
+		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, r.fit, out); err != nil {
 			return err
 		}
 	}
@@ -79,10 +91,27 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, fro
 }
 
 // backtestRun posts one backtest, polls a long one's job, and prints the result with fire times.
-func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, out io.Writer) error {
+// With fit, a range the API refuses for holding too many evaluations is shortened until it fits.
+func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, fit bool, out io.Writer) error {
 	var v map[string]any
-	if err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v); err != nil {
-		return backtestHint(err)
+	for {
+		err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v)
+		if err == nil {
+			break
+		}
+		from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
+		to, _ := time.Parse(time.RFC3339, fmt.Sprint(body["to"]))
+		rule, _ := body["rule"].(map[string]any)
+		every, _ := rule["every_s"].(float64)
+		if n, isInt := rule["every_s"].(int); isInt {
+			every = float64(n)
+		}
+		short, ok := ascode.FitWindow(err, every, to.Sub(from))
+		if !fit || !ok {
+			return backtestHint(err)
+		}
+		fmt.Fprintf(os.Stderr, "%s: %s holds too many evaluations at the rule's interval; replaying the last %s (pass --window to choose)\n", label, to.Sub(from), short)
+		body["from"] = to.Add(-short).Format(time.RFC3339)
 	}
 	// a long range answers 202 with a job: poll it
 	for jid, _ := v["id"].(string); jid != "" && v["transitions"] == nil; {

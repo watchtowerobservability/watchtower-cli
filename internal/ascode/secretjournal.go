@@ -198,7 +198,17 @@ func (c *Client) RecoverSecrets(ctx context.Context, dir, applyID string, w io.W
 	path := JournalPath(dir, applyID)
 	es, err := readSecrets(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no saved secrets for apply %s (they were printed, or the apply made none)", applyID)
+		// nothing on this machine: a server-side apply keeps its secrets on the server until --wait
+		if c.Project != "" && c.HasFeature(ctx, "async_apply") {
+			prev := c.StateDir
+			c.StateDir = dir
+			n, rerr := c.reveal(ctx, applyID, w)
+			c.StateDir = prev
+			if n > 0 || rerr != nil && !errors.Is(rerr, ErrNotFound) {
+				return rerr
+			}
+		}
+		return fmt.Errorf("no saved secrets for apply %s in project %s (they were printed, or the apply made none; an apply of another project needs its --project)", applyID, c.Project)
 	}
 	if err != nil {
 		return err

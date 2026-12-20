@@ -244,11 +244,7 @@ func saveToken(k *Kind, name string, spec, out map[string]any) error {
 	if path == "" {
 		return nil
 	}
-	secret := k.SecretOut
-	if secret == "" {
-		secret = "token"
-	}
-	tok, _ := out[secret].(string)
+	tok, _ := out[secretField(k)].(string)
 	if tok == "" {
 		return nil
 	}

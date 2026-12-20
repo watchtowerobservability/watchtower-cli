@@ -20,10 +20,10 @@ const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--veri
 	"       wtctl apply -f <dir|file> [-f overlay ...] --project <id> (or --org <id> for org-only manifests) [--secrets-file f.env] [--kinds Monitor,AlertRule] [--dry-run] [--verify] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
 	"       wtctl apply ... [--commit <sha>] [--continue-on-error] [--no-batch]   (atomic by default: a failed write rolls the run back)\n" +
 	"       wtctl apply ... [--quiet | --summary]   (only the final lines, or the counts per kind first, instead of every object)\n" +
-	"       wtctl apply ... --async [--idempotency-key k]   (the server runs the whole plan under one apply id; prints the id and exits 0)\n" +
-	"       wtctl apply --wait <apply-id>   (poll a server-side apply to the end and print its one-time secrets once; exit 1 unless it succeeded)\n" +
-	"       wtctl apply ... --resume <apply-id>   (plan again and apply what is missing under the same apply id; after failed or interrupted)\n" +
-	"       wtctl apply --recover <apply-id>   (print the one-time secrets an interrupted apply saved, once, and delete the file)\n" +
+	"       wtctl apply ... --async [--idempotency-key k]   (the server runs the whole plan, keys, receivers and org-level objects included, under one apply id; prints the id at once and exits 0; a key used before prints `apply id <id> (idempotent replay)`)\n" +
+	"       wtctl apply --wait <apply-id> [--project <id>] [-f <the manifests>]   (poll a server-side apply to the end, print its one-time secrets once and write its write_token_to files: on the machine that ran --async, or anywhere with the same -f; exit 1 unless it succeeded)\n" +
+	"       wtctl apply ... --resume <apply-id>   (plan again and apply what is missing under the same apply id; after failed or interrupted; prints the one-time secrets the earlier run left unprinted, also with --quiet)\n" +
+	"       wtctl apply --recover <apply-id> [--project <id>]   (print the one-time secrets an interrupted apply saved, or a server-side apply still holds, once; --project (or $WT_PROJECT, .watchtower.json) names the apply's project)\n" +
 	"       wtctl plan ... --against-empty   (as if the project held nothing: can this config build a project from scratch)\n" +
 	"       wtctl plan ... --summary   (counts per kind only)\n" +
 	"       wtctl history [--limit 20] [--json] | rollback <apply-id>\n" +
@@ -33,7 +33,8 @@ const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--veri
 	"       wtctl export --project <id> [--kinds AlertRule,Monitor] [--out <dir> | --as-file watchtower.yaml] [--include-user] [--since <apply-id>]\n" +
 	"       wtctl validate [-f <dir|file>] [--kinds ...] [--json]   (offline: parse, defaults, generators, kinds)\n" +
 	"       wtctl fmt [-f <file>] [--check]   (stable key order, in place)\n" +
-	"       wtctl schema [--openapi apps/web/openapi.json] [--kind Monitor]   (JSON Schema of the manifest kinds)"
+	"       wtctl schema [--openapi apps/web/openapi.json] [--kind Monitor]   (JSON Schema of the manifest kinds)\n" +
+	"       wtctl schema --examples [--kind MonitorDefaults]   (syntax examples: MonitorDefaults, defaults:/generate:, overlays, StatusPage forEach, Dashboard fromTemplate, git-sync, Coolify deploy source; also `wtctl how overlays`)"
 
 // secretOut receives secrets the API shows once; a variable so tests can capture it.
 var secretOut io.Writer = os.Stderr
@@ -242,12 +243,12 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 	fs.Bool("atomic", true, "on a failed write, the server rolls back every write of this run (default; deletes included)")
 	cont := fs.Bool("continue-on-error", false, "keep applying past a failed write and roll nothing back; exit 1 listing the failures")
 	noBatch := fs.Bool("no-batch", false, "send one request per write even when the server has the batch endpoint (default: up to 200 writes of a kind per request)")
-	recoverID := fs.String("recover", "", "apply id of an interrupted apply: print the one-time secrets it saved, once, say which of the keys still exist, and delete the file")
+	recoverID := fs.String("recover", "", "apply id of an interrupted apply: print the one-time secrets it saved (or, for a server-side apply, the server still holds), once, say which of the keys still exist, and delete the file; needs the apply's --project")
 	watch := fs.Bool("watch", false, "keep running and apply again whenever the files change")
 	every := fs.Duration("interval", 5*time.Second, "how often --watch looks at the files")
 	quiet := fs.Bool("quiet", false, "print only errors, the final `applied N change(s)` line, the apply id and one-time secrets")
 	summary := fs.Bool("summary", false, "print the counts per kind (as plan --summary) instead of one line per object")
-	fs.BoolVar(&o.async, "async", false, "send the whole plan as one server-side apply (POST applies), print the apply id and exit 0; follow it with --wait")
+	fs.BoolVar(&o.async, "async", false, "send the whole plan as one server-side apply (POST applies), print the apply id and exit 0; nothing is applied from here first; follow it with --wait, which prints the one-time secrets")
 	fs.StringVar(&o.idemKey, "idempotency-key", "", "with --async: the Idempotency-Key of the request (default a fresh one); the same key again answers the same apply, never a second run")
 	waitID := fs.String("wait", "", "apply id of a server-side apply: poll it to the end, progress on stderr; exit 0 when it succeeded, else 1")
 	fs.StringVar(&o.resume, "resume", "", "apply id of a failed or interrupted apply: plan again and apply what is missing under the same id, so one rollback covers all of it")
@@ -266,6 +267,13 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 		o.mode = "summary"
 	}
 	if *waitID != "" {
+		if o.file != "" { // the manifests name the write_token_to files on a machine that did not run --async
+			docs, _, lerr := o.load()
+			if lerr != nil && o.fileSet {
+				return lerr
+			}
+			c.WaitDocs = docs
+		}
 		return waitApply(ctx, c, *waitID, out)
 	}
 	c.Commit, c.ContinueOnError, c.NoBatch = *commit, *cont, *noBatch
@@ -302,6 +310,12 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		// a failed resume rolls nothing back: the apply keeps what it has and can be resumed again
 		c.ApplyID, c.NoRollback = o.resume, true
 	}
+	c.StateDir = o.stateDir
+	if o.resume != "" { // the keys the earlier run made: their secrets were never printed if it was killed
+		if err := c.ShowSecrets(ctx, o.resume, secretOut); err != nil {
+			return err
+		}
+	}
 	if o.stateDir != "" {
 		c.SecretJournal = ascode.JournalPath(o.stateDir, c.ApplyID)
 	}
@@ -313,7 +327,6 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		return err
 	}
 	if o.async {
-		c.StateDir = o.stateDir
 		st, err := c.ApplyAsync(ctx, plan, o.idemKey, o.resume, 2*time.Second, secretOut, applyProgress)
 		if err != nil {
 			return err

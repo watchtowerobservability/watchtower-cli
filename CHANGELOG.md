@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0 (2026-12-19)
+
+- Fixed: an apply that was killed after it created keys lost their one-time secrets when it was resumed. `apply --resume <apply-id>` now prints the secrets the earlier run saved and never showed, once, also with `--quiet`, and deletes the file only after that. A run whose output is closed keeps the file for `apply --recover`.
+- `apply --recover <apply-id>` also prints the secrets a server-side apply still holds on the server, and its usage names `--project` (the apply's project; `$WT_PROJECT` or `.watchtower.json` work too).
+- `apply --async` applies nothing itself first: the apply id is printed as soon as the server accepted the request, and every write is one of its ops, so one `rollback`, `--wait` or `--recover` covers all of it: keys with `write_token_to`, kinds that take several requests (`Pipeline`), and the objects of the project's org (`ApiKey`, `ServiceAccount` and its keys, `SecretStore`, `Team`, ...), sent as `/v1/orgs/<org>/...` ops. One request carries up to 20000 ops. The output names the changes a `rollback` does not undo (a change to an existing org object, a new team, org or project).
+- `apply --async --idempotency-key <k>` with a key that was used before prints `apply id <id> (idempotent replay)` and sends nothing, also when the plan is empty by now (the API says `replayed`).
+- `apply --wait` writes the `write_token_to` files of a server-side apply (`CiSource` and `ChangeSource` secrets included) and prints the other secrets under their manifest names (`IngestKey/api`): on the machine that ran `--async`, or on any machine with `-f <the same manifests>`.
+- These need API 0.3.35 or later (org-scoped ops, `secret` among the revealed fields, 20000 ops, `replayed`).
+- `wtctl how <words>` answers a manifest feature with a complete example, and `wtctl schema --examples [--kind <Kind>]` prints all of them: `MonitorDefaults`, `defaults:`/`generate:`, overlays (`-f base -f overlay`), `StatusPage` `forEach`, `Dashboard` `fromTemplate`, git sync of one directory, Coolify and generic deploy hooks. Every example is run by the tests through the loader, plan and `validate`.
+- Fixed: a `StatusPage` `forEach` that picked a monitor created by the same apply failed with `unresolved reference $monitor:<name>` (the routing was written before the monitor).
+- `validate` knows `CiSource.mapping`, `Dashboard` `fromTemplate`/`service` and `MonitorDefaults` (the bundled schema was regenerated from the API).
+- `alerts backtest` without `--window`, and a manifest `backtest:` without `window` under `--verify`, shrink the default window to what the evaluation cap allows at the rule's interval (8640 evaluations: 6 days at `every_s: 60`) instead of failing with 422, and say so. A window you name is sent as it is.
+- `project delete <id>` removes that project's `~/.config/watchtower/ratelimit-<id>.json`.
+
 ## 0.15.2 (2026-12-19)
 
 - Fixed: `export --since` flagged every object an apply wrote as edited outside it (the apply and its audit events name the actor in different id forms; only the type is compared now).
