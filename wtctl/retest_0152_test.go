@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
+	"github.com/watchtowerobservability/watchtower-cli/internal/ascode/ascodetest"
 )
 
 // Retest item 6: `wtctl how` answers a manifest feature with its example, `wtctl schema --examples`
@@ -192,5 +195,105 @@ func TestApplyResumeQuietPrintsTheSecretsOfTheKilledRun(t *testing.T) {
 	err = applyMain(context.Background(), append([]string{"--recover", "apl_dead"}, conn...), &out)
 	if err == nil || !strings.Contains(err.Error(), "no saved secrets for apply apl_dead") {
 		t.Fatalf("recover after the resume: %v", err)
+	}
+}
+
+// serverApplies adds the server-side apply to the test API: `POST applies` runs the ops against
+// it at once and stores the apply under its Idempotency-Key, which answers it ever after.
+type serverApplies struct {
+	inner http.Handler
+	keys  []string       // Idempotency-Key of every POST applies
+	byKey map[string]int // ops of the apply the key started
+	runs  int
+	end   string // status of the stored apply; "" is succeeded
+}
+
+func (a *serverApplies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	base := "/v1/projects/" + ascodetest.Project + "/"
+	switch {
+	case r.URL.Path == "/v1/meta":
+		_, _ = w.Write([]byte(`{"features":["async_apply"]}`))
+	case r.Method == http.MethodPost && r.URL.Path == base+"applies":
+		key := r.Header.Get("Idempotency-Key")
+		a.keys = append(a.keys, key)
+		if n, ok := a.byKey[key]; ok { // before the body, like the API
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = fmt.Fprintf(w, `{"apply_id":"apl_srv","status":%q,"total":%d,"replayed":true}`, cmp.Or(a.end, "succeeded"), n)
+			return
+		}
+		var in struct {
+			Ops []struct {
+				Method, Path string
+				Body         json.RawMessage
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if len(in.Ops) == 0 {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"detail":"ops must hold 1 to 20000 operations (got 0)"}`))
+			return
+		}
+		for _, op := range in.Ops {
+			req := httptest.NewRequest(op.Method, base+op.Path, bytes.NewReader(op.Body))
+			req.Header = r.Header.Clone()
+			a.inner.ServeHTTP(httptest.NewRecorder(), req)
+		}
+		a.byKey[key] = len(in.Ops)
+		a.runs++
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = fmt.Fprintf(w, `{"apply_id":"apl_srv","status":"running","total":%d,"replayed":false}`, len(in.Ops))
+	case r.Method == http.MethodGet && r.URL.Path == base+"applies/apl_srv":
+		n := a.byKey[a.keys[0]]
+		_, _ = fmt.Fprintf(w, `{"id":"apl_srv","status":%q,"done":%d,"total":%d,"secrets":[]}`, cmp.Or(a.end, "succeeded"), n, n)
+	default:
+		a.inner.ServeHTTP(w, r)
+	}
+}
+
+// 0.16.1: `apply --idempotency-key k` twice. The first run is stored under the key (the server
+// runs it, the CLI waits); the second finds nothing to apply and prints the first one's apply id.
+func TestApplyIdempotencyKeyReplaysTheApplyIDOnAnEmptyPlan(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv, dir, conn := setup(t)
+	api := &serverApplies{inner: srv.Config.Handler, byKey: map[string]int{}}
+	srv.Config.Handler = api
+	args := append([]string{"-f", dir, "--idempotency-key", "k2"}, conn...)
+	var out bytes.Buffer
+	if err := applyMain(context.Background(), args, &out); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if got := out.String(); !strings.Contains(got, "applied 5 change(s)\n") || !strings.Contains(got, "apply id apl_srv") || srv.Count("Monitor") != 1 {
+		t.Fatalf("first run: %q", got)
+	}
+	for _, more := range [][]string{nil, {"--async"}, {"--quiet"}, {"--kinds", "Monitor"}} { // again, in every form; the last one plans nothing
+		out.Reset()
+		if err := applyMain(context.Background(), append(more, args...), &out); err != nil {
+			t.Fatal(err, out.String())
+		}
+		if got := out.String(); !strings.HasPrefix(got, "apply id apl_srv (idempotent replay)\n") {
+			t.Fatalf("replay %v: %q", more, got)
+		}
+	}
+	if api.runs != 1 || len(api.keys) != 5 || strings.Join(api.keys, ",") != "k2,k2,k2,k2,k2" {
+		t.Fatalf("one run, the key sent as Idempotency-Key every time: %d run(s), keys %v", api.runs, api.keys)
+	}
+	// the replay of a failed apply fails too (without --async, which only reports)
+	api.end = "failed"
+	out.Reset()
+	if err := applyMain(context.Background(), args, &out); err == nil || !strings.HasPrefix(out.String(), "apply id apl_srv (idempotent replay)\n") {
+		t.Fatalf("replay of a failed apply: %q, %v", out.String(), err)
+	}
+	api.end = ""
+	// a key the server never saw, nothing left to apply: the usual lines, no replay
+	out.Reset()
+	if err := applyMain(context.Background(), append([]string{"-f", dir, "--kinds", "Monitor", "--idempotency-key", "k3"}, conn...), &out); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if got := out.String(); !strings.Contains(got, "applied 0 change(s)") || strings.Contains(got, "replay") || api.runs != 1 {
+		t.Fatalf("unknown key: %q", got)
+	}
+	out.Reset()
+	if err := applyMain(context.Background(), append([]string{"-f", dir, "--kinds", "Monitor", "--async", "--idempotency-key", "k4"}, conn...), &out); err != nil || out.String() != "nothing to apply\n" {
+		t.Fatalf("unknown key, async: %q, %v", out.String(), err)
 	}
 }

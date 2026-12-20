@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1 (2026-12-20)
+
+- Fixed: `apply --idempotency-key <k>` run a second time printed only `applied 0 change(s)` (or `nothing to apply` with `--async`) and no apply id. The key was only stored for `--async` applies: an ordinary apply sends one request per write, each under its own key, so the server never saw `<k>`. With `--idempotency-key` the server now runs the apply under that key also without `--async` (the CLI waits for it to end and prints the usual lines), and the same command again prints `apply id <id> (idempotent replay)` and sends nothing, also when nothing is left to apply; without `--async`, the replay of an apply that did not succeed exits 1 (a running one is waited for first). A key the server never saw, with nothing to apply, prints the usual lines. Such an apply follows the `--async` rules: a failed run keeps what it wrote (`--resume` or `rollback`), and `--watch` and `--continue-on-error` are refused with a key. It needs `async_apply` in `GET /v1/meta`.
+
 ## 0.16.0 (2026-12-19)
 
 - Fixed: an apply that was killed after it created keys lost their one-time secrets when it was resumed. `apply --resume <apply-id>` now prints the secrets the earlier run saved and never showed, once, also with `--quiet`, and deletes the file only after that. A run whose output is closed keeps the file for `apply --recover`.

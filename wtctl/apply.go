@@ -20,6 +20,7 @@ const asCodeUsage = "usage: wtctl plan [--detailed-exitcode|--exit-code] [--veri
 	"       wtctl apply -f <dir|file> [-f overlay ...] --project <id> (or --org <id> for org-only manifests) [--secrets-file f.env] [--kinds Monitor,AlertRule] [--dry-run] [--verify] [--prune] [--watch] [--interval 5s] [--api <url>] [--key <key>]\n" +
 	"       wtctl apply ... [--commit <sha>] [--continue-on-error] [--no-batch]   (atomic by default: a failed write rolls the run back)\n" +
 	"       wtctl apply ... [--quiet | --summary]   (only the final lines, or the counts per kind first, instead of every object)\n" +
+	"       wtctl apply ... --idempotency-key k   (the server runs the apply under the key and the CLI waits; the same key again prints `apply id <id> (idempotent replay)`, never a second run)\n" +
 	"       wtctl apply ... --async [--idempotency-key k]   (the server runs the whole plan, keys, receivers and org-level objects included, under one apply id; prints the id at once and exits 0; a key used before prints `apply id <id> (idempotent replay)`)\n" +
 	"       wtctl apply --wait <apply-id> [--project <id>] [-f <the manifests>]   (poll a server-side apply to the end, print its one-time secrets once and write its write_token_to files: on the machine that ran --async, or anywhere with the same -f; exit 1 unless it succeeded)\n" +
 	"       wtctl apply ... --resume <apply-id>   (plan again and apply what is missing under the same apply id; after failed or interrupted; prints the one-time secrets the earlier run left unprinted, also with --quiet)\n" +
@@ -49,7 +50,7 @@ type asCodeOpts struct {
 	dryRun, prune, pruneUnmanaged, json, verify bool
 	mode                                        string // apply output: "" every object, "quiet" or "summary"
 	async                                       bool   // apply --async: the server runs the plan
-	resume, idemKey                             string // apply --resume <apply-id>; --idempotency-key of --async
+	resume, idemKey                             string // apply --resume <apply-id>; --idempotency-key
 }
 
 func (o *asCodeOpts) flags(name string) *flag.FlagSet {
@@ -249,7 +250,7 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 	quiet := fs.Bool("quiet", false, "print only errors, the final `applied N change(s)` line, the apply id and one-time secrets")
 	summary := fs.Bool("summary", false, "print the counts per kind (as plan --summary) instead of one line per object")
 	fs.BoolVar(&o.async, "async", false, "send the whole plan as one server-side apply (POST applies), print the apply id and exit 0; nothing is applied from here first; follow it with --wait, which prints the one-time secrets")
-	fs.StringVar(&o.idemKey, "idempotency-key", "", "with --async: the Idempotency-Key of the request (default a fresh one); the same key again answers the same apply, never a second run")
+	fs.StringVar(&o.idemKey, "idempotency-key", "", "the Idempotency-Key of the apply: the server runs it (as --async; without --async the CLI waits for it to end) and the same key again prints `apply id <id> (idempotent replay)` instead of a second run, also when nothing is left to apply; a failed run keeps what it wrote (--resume or rollback)")
 	waitID := fs.String("wait", "", "apply id of a server-side apply: poll it to the end, progress on stderr; exit 0 when it succeeded, else 1")
 	fs.StringVar(&o.resume, "resume", "", "apply id of a failed or interrupted apply: plan again and apply what is missing under the same id, so one rollback covers all of it")
 	c, err := o.client(fs, args)
@@ -261,6 +262,8 @@ func applyMain(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("--quiet and --summary: pick one")
 	case o.async && (o.dryRun || *watch || *cont):
 		return errors.New("--async cannot be combined with --dry-run, --watch or --continue-on-error")
+	case o.idemKey != "" && (*watch || *cont):
+		return errors.New("--idempotency-key cannot be combined with --watch or --continue-on-error (the server runs the apply)")
 	case *quiet:
 		o.mode = "quiet"
 	case *summary:
@@ -334,7 +337,41 @@ func (o *asCodeOpts) applyOnce(ctx context.Context, c *ascode.Client, out io.Wri
 		_, err = fmt.Fprint(out, ascode.AsyncText(st))
 		return err
 	}
-	done, err := c.Apply(ctx, plan, o.dryRun, secretOut)
+	var done []ascode.Change
+	if o.idemKey != "" && !o.dryRun {
+		// Only an apply the server runs is stored under an Idempotency-Key (each write of an
+		// ordinary apply has its own), so with a key the server runs it and the CLI waits here.
+		st, err := c.ApplyAsync(ctx, plan, o.idemKey, o.resume, 2*time.Second, secretOut, applyProgress)
+		if err != nil {
+			return err
+		}
+		if st.Replayed {
+			// a retried step must not pass for an apply that failed or has not ended
+			if _, err = fmt.Fprint(out, ascode.AsyncText(st)); err == nil && st.Status != "succeeded" {
+				_, err = c.WaitApply(ctx, st.ApplyID, 2*time.Second, secretOut, applyProgress)
+			}
+			return err
+		}
+		if st.ApplyID != "" {
+			if st.Status == "running" {
+				if _, err := c.WaitApply(ctx, st.ApplyID, 2*time.Second, secretOut, applyProgress); err != nil {
+					return err
+				}
+			}
+			if len(st.NoUndo) > 0 {
+				fmt.Fprintf(os.Stderr, "`wtctl rollback %s` does not undo: %s\n", st.ApplyID, strings.Join(st.NoUndo, ", "))
+			}
+			c.ApplyID, done = st.ApplyID, slices.Clone(plan)
+			for i := range done {
+				if done[i].Op == ascode.OpApply { // a rule group was sent: it counts as written
+					done[i].Op = ascode.OpUpdate
+				}
+			}
+		}
+	}
+	if done == nil { // also a key the server never saw with nothing left to apply: the usual lines
+		done, err = c.Apply(ctx, plan, o.dryRun, secretOut)
+	}
 	if o.json {
 		if e := printChanges(out, done); e != nil {
 			return e
