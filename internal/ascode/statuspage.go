@@ -27,7 +27,7 @@ type statusPage struct {
 	AllAlerts  *bool `yaml:"all_alerts"`
 	Components []struct {
 		Monitor string         `yaml:"monitor"`
-		ForEach map[string]any `yaml:"forEach"` // {monitors: {tag: {k: v}}}: every tagged monitor (statuspage_foreach.go)
+		ForEach map[string]any `yaml:"forEach"` // {monitors: {tag: t | [t] | {k: v}}}: every tagged monitor (statuspage_foreach.go)
 		Name    string         `yaml:"name"`    // the component on the page (Forumulate maps the monitor label to it)
 		Label   string         `yaml:"label"`   // older spelling of name
 		Group   string         `yaml:"group"`   // informational: the page groups components itself

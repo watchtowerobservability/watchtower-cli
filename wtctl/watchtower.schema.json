@@ -267,6 +267,13 @@
             "null"
           ]
         },
+        "tags": {
+          "description": "Your own labels, at most 50, each 1 to 100 characters with no surrounding spaces and no\nduplicates (default none). `PUT` replaces the list; `PATCH` replaces it when given.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "timeout_ms": {
           "description": "100 to 60000 (browser: 120000) and at most the interval (default 10000).",
           "format": "int32",

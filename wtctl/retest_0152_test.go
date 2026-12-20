@@ -45,7 +45,7 @@ func TestHowAndSchemaShowExamplesThatValidate(t *testing.T) {
 		t.Fatalf("schema --examples: %v\n%s", err, out.String())
 	}
 	out.Reset()
-	if err := schemaMain(ctx, []string{"--examples", "--kind", "StatusPage"}, &out); err != nil || !strings.Contains(out.String(), "forEach: {monitors: {tag: {public: \"true\"}}}") || strings.Count(out.String(), "example: ") != 1 {
+	if err := schemaMain(ctx, []string{"--examples", "--kind", "StatusPage"}, &out); err != nil || !strings.Contains(out.String(), "forEach: {monitors: {tag: public}}") || strings.Count(out.String(), "example: ") != 1 {
 		t.Fatalf("schema --examples --kind StatusPage: %v\n%s", err, out.String())
 	}
 	if err := schemaMain(ctx, []string{"--examples", "--kind", "Silence"}, &out); err == nil {
@@ -82,14 +82,16 @@ func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/alert-rules"):
 			_, _ = w.Write([]byte(`{"data":[{"id":"rul_1","name":"errors"}],"next_cursor":null}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/alert-rules/rul_1"):
+			_, _ = w.Write([]byte(`{"id":"rul_1","every_s":60}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/alert-rules:backtest"):
 			var in struct{ From, To time.Time }
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			spans = append(spans, in.To.Sub(in.From))
-			if in.To.Sub(in.From) > 12*time.Hour {
+			if in.To.Sub(in.From) > 2016*time.Minute { // a rule with the lower cap
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(http.StatusUnprocessableEntity)
-				_, _ = w.Write([]byte(`{"title":"Unprocessable","status":422,"detail":"the range holds more than 8640 evaluations; shorten it or raise every_s"}`))
+				_, _ = w.Write([]byte(`{"title":"Unprocessable","status":422,"detail":"the range holds more than 2016 evaluations; shorten it or raise every_s"}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"evaluations":8640,"firing_count":2,"firing_seconds":60,"est_notifications":2,"transitions":[]}`))
@@ -104,13 +106,13 @@ func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 	if err := alertsBacktest(context.Background(), newAPIFlags("alerts backtest", &o), &o, append([]string{"errors"}, conn...), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "errors: 8640 evaluations, fired 2 time(s)") || len(spans) != 2 || spans[0] != 24*time.Hour || spans[1] != 12*time.Hour {
+	if !strings.Contains(out.String(), "errors (window 33h36m0s): 8640 evaluations, fired 2 time(s)") || len(spans) != 2 || spans[0] != 6*24*time.Hour || spans[1] != 2016*time.Minute {
 		t.Fatalf("out %q, ranges %v", out.String(), spans)
 	}
 	spans = nil
 	var o2 apiOpts
 	err := alertsBacktest(context.Background(), newAPIFlags("alerts backtest", &o2), &o2, append([]string{"errors", "--window", "7d"}, conn...), &out)
-	if err == nil || !strings.Contains(err.Error(), "8640 evaluations") || len(spans) != 1 {
+	if err == nil || !strings.Contains(err.Error(), "2016 evaluations") || len(spans) != 1 {
 		t.Fatalf("a named window is sent as it is: %v, %v", err, spans)
 	}
 }

@@ -249,6 +249,9 @@ type auditEvent struct {
 	ActorType  string `json:"actor_type"`
 	ActorID    string `json:"actor_id"`
 	At         string `json:"at"`
+	Metadata   struct {
+		ApplyID string `json:"apply_id"`
+	} `json:"metadata"`
 }
 
 // auditSince reads the project's audit events from `from` on, oldest first.
@@ -375,8 +378,10 @@ func (w *applyWindow) owns(e auditEvent, at time.Time, keys []string) bool {
 // ExportSince exports only the objects changed since the apply: those written by a later apply
 // that was not rolled back, those the project's audit events show a write for that no apply made
 // (an edit in the console or by a plain API call), and those with an open config_drift condition.
-// A write is an apply's own when the apply's actor made it on one of the apply's objects while the
-// apply ran; everything after it ended, or by someone else, is an edit. Objects deleted since are
+// A write is an apply's own when its audit event names that apply or a later one
+// (`metadata.apply_id`, feature `audit_apply_id`); any other write is an edit, whoever made it. A
+// server without the feature is read by time: the apply's actor, on the apply's objects, while the
+// apply ran. Objects deleted since are
 // named, not exported.
 func (c *Client) ExportSince(ctx context.Context, kinds []string, applyID string) ([]Doc, Since, error) {
 	var info Since
@@ -384,7 +389,11 @@ func (c *Client) ExportSince(ctx context.Context, kinds []string, applyID string
 	only, deleted := map[string]bool{}, map[string]bool{}
 	var windows []*applyWindow
 	from := ""
+	applyIDs := map[string]bool{} // the named apply and every later one
 	err := c.applyPages(ctx, func(a map[string]any) bool {
+		if id, _ := a["id"].(string); id != "" {
+			applyIDs[id] = true
+		}
 		created, _ := a["created_at"].(string)
 		w := newApplyWindow(a, created, false)
 		windows = append(windows, w)
@@ -429,6 +438,9 @@ func (c *Client) ExportSince(ctx context.Context, kinds []string, applyID string
 	if err != nil {
 		return nil, info, err
 	}
+	// a server that stamps each write with its apply answers exactly; an older one is guessed from
+	// actor, object and time
+	stamped := c.HasFeature(ctx, "audit_apply_id")
 	slices.Reverse(windows)   // oldest apply first, like the events
 	gone := map[string]bool{} // key -> the newest edit of the object is its delete
 	for _, e := range events {
@@ -441,10 +453,12 @@ func (c *Client) ExportSince(ctx context.Context, kinds []string, applyID string
 		for _, k := range ks {
 			keys = append(keys, sinceKey(k, e.TargetID))
 		}
-		at, _ := time.Parse(time.RFC3339, e.At)
-		own := false
-		for _, w := range windows {
-			own = own || w.owns(e, at, keys)
+		own := applyIDs[e.Metadata.ApplyID]
+		if !stamped {
+			at, _ := time.Parse(time.RFC3339, e.At)
+			for _, w := range windows {
+				own = own || w.owns(e, at, keys)
+			}
 		}
 		if own {
 			continue

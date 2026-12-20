@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.0 (2026-12-20)
+
+- Fixed: the manifest examples of `wtctl how` / `wtctl schema --examples` now apply unchanged to an empty project and then plan as no change (receiver URL under `secrets.url`, `env: production` on every monitor, `timeout_ms` at spec level, monitor `tags`). Every example is applied by the tests against a fake that enforces the API schema.
+- The `git-sync-directory` example syncs a whole directory (`path: ops/watchtower/`, files in subfolders included), which the server now supports.
+- Fixed: a `Dashboard` with `fromTemplate` planned as an update on every run; `fromTemplate` and `service` are now sent on create only.
+- Monitors take `spec.tags`; `StatusPage` `forEach: {monitors: {tag: public}}` (a tag or a list) picks by them, and `{key: value}` means the tag `key:value`. Needs `monitor_tags` in `GET /v1/meta`.
+- Fixed: `export --since` missed edits made with the apply's own token. With `audit_apply_id` on the server, only writes stamped with that apply or a later one are not edits.
+- `wtctl doctor --prune` removes the rate-limit counter files of projects that no longer exist.
+- Fixed: a failed apply that wrote nothing no longer prints a rollback message.
+- `apply` and `plan` wait (1, 2, 4, 8 s) when a project just created answers 404 on its environments.
+- `alerts backtest` without `--window` replays the longest range the rule allows, not 24 hours, and prints the window (`--json`: `window`, `from`, `to`).
+
 ## 0.16.1 (2026-12-20)
 
 - Fixed: `apply --idempotency-key <k>` run a second time printed only `applied 0 change(s)` (or `nothing to apply` with `--async`) and no apply id. The key was only stored for `--async` applies: an ordinary apply sends one request per write, each under its own key, so the server never saw `<k>`. With `--idempotency-key` the server now runs the apply under that key also without `--async` (the CLI waits for it to end and prints the usual lines), and the same command again prints `apply id <id> (idempotent replay)` and sends nothing, also when nothing is left to apply; without `--async`, the replay of an apply that did not succeed exits 1 (a running one is waited for first). A key the server never saw, with nothing to apply, prints the usual lines. Such an apply follows the `--async` rules: a failed run keeps what it wrote (`--resume` or `rollback`), and `--watch` and `--continue-on-error` are refused with a key. It needs `async_apply` in `GET /v1/meta`.

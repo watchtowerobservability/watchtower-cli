@@ -234,7 +234,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "       "+migrateUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+shadowUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+completionUsage[len("usage: "):])
-	fmt.Fprintln(w, "       wtctl doctor [--json] [--runtime] [--api <url>] [--key <key>] [--project <id>] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
+	fmt.Fprintln(w, "       wtctl doctor [--json] [--runtime] [--prune] [--api <url>] [--key <key>] [--project <id>] | health [--json] [--fail-on error|warning|never] | whoami [--json]")
 	fmt.Fprintln(w, "       wtctl config set log-level <glob> <level> --for 30m [--service s] | get | ls | unset <id>   (temporary SDK overrides)")
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(opsUsage[len("usage: "):], "\n       ", "\n       "))
 	fmt.Fprintln(w, "       "+strings.ReplaceAll(keysUsage[len("usage: "):], "\n       ", "\n       "))

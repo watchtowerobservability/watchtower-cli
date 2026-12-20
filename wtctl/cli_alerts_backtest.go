@@ -16,7 +16,7 @@ import (
 
 // alertsBacktest is `wtctl alerts backtest <rule|file.yaml> [--window 7d]` (F14): replay a live rule,
 // or every AlertRule of a manifest file before it exists, and print how often it would have fired
-// and when.
+// and when. Without --window a rule is replayed over the longest range the API takes for it.
 func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []string, out io.Writer) error {
 	since := daysDur(24 * time.Hour)
 	fs.Var(&since, "since", "how far back to replay the rule (30m, 24h, 7d)")
@@ -27,7 +27,7 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 	}
 	now := time.Now().UTC()
 	from := now.Add(-time.Duration(since))
-	fit := true // the default window shrinks to the evaluation cap; one the caller named is kept
+	fit := true // no window named: the longest one the rule allows (a digest keeps the 24 h)
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "since" || f.Name == "window" {
 			fit = false
@@ -44,11 +44,30 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 		}
 		return err
 	}
+	every := 0.0
+	if fit {
+		var rule map[string]any
+		if err := call(ctx, http.MethodGet, base+"/alert-rules/"+url.PathEscape(id), o.key, nil, &rule); err != nil {
+			return err
+		}
+		every, _ = rule["every_s"].(float64)
+		from = now.Add(-longestWindow(every))
+	}
 	body := map[string]any{"rule_id": id, "from": from.Format(time.RFC3339), "to": now.Format(time.RFC3339)}
-	return backtestRun(ctx, base, o, pos[0], body, fit, out)
+	return backtestRun(ctx, base, o, pos[0], body, every, fit, out)
 }
 
-// backtestRange is the replayed range; fit: it is the default and may shrink to the evaluation cap.
+// longestWindow is the longest range a backtest of a rule evaluated every everyS seconds can hold:
+// 30 days, or 8640 evaluations (a rule with a smaller cap is shortened after the refusal).
+func longestWindow(everyS float64) time.Duration {
+	const most = 30 * 24 * time.Hour
+	if everyS <= 0 {
+		everyS = 60 // the API's default interval
+	}
+	return min(most, time.Duration(8640*everyS*float64(time.Second)))
+}
+
+// backtestRange is the replayed range; fit: no window was named.
 type backtestRange struct {
 	from, to time.Time
 	fit      bool
@@ -82,8 +101,16 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, r b
 		if err != nil {
 			return fmt.Errorf("AlertRule/%s: %w", ch.Name, err)
 		}
-		body := map[string]any{"rule": rule, "from": r.from.Format(time.RFC3339), "to": r.to.Format(time.RFC3339)}
-		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, r.fit, out); err != nil {
+		every, _ := rule["every_s"].(float64)
+		if n, isInt := rule["every_s"].(int); isInt {
+			every = float64(n)
+		}
+		from := r.from
+		if r.fit {
+			from = r.to.Add(-longestWindow(every))
+		}
+		body := map[string]any{"rule": rule, "from": from.Format(time.RFC3339), "to": r.to.Format(time.RFC3339)}
+		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, every, r.fit, out); err != nil {
 			return err
 		}
 	}
@@ -92,7 +119,7 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, r b
 
 // backtestRun posts one backtest, polls a long one's job, and prints the result with fire times.
 // With fit, a range the API refuses for holding too many evaluations is shortened until it fits.
-func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, fit bool, out io.Writer) error {
+func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, every float64, fit bool, out io.Writer) error {
 	var v map[string]any
 	for {
 		err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v)
@@ -101,16 +128,10 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 		}
 		from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
 		to, _ := time.Parse(time.RFC3339, fmt.Sprint(body["to"]))
-		rule, _ := body["rule"].(map[string]any)
-		every, _ := rule["every_s"].(float64)
-		if n, isInt := rule["every_s"].(int); isInt {
-			every = float64(n)
-		}
 		short, ok := ascode.FitWindow(err, every, to.Sub(from))
 		if !fit || !ok {
 			return backtestHint(err)
 		}
-		fmt.Fprintf(os.Stderr, "%s: %s holds too many evaluations at the rule's interval; replaying the last %s (pass --window to choose)\n", label, to.Sub(from), short)
 		body["from"] = to.Add(-short).Format(time.RFC3339)
 	}
 	// a long range answers 202 with a job: poll it
@@ -132,11 +153,15 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 			return err
 		}
 	}
+	from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
+	to, _ := time.Parse(time.RFC3339, fmt.Sprint(body["to"]))
+	window := windowText(to.Sub(from))
 	if o.json {
+		v["window"], v["from"], v["to"] = window, body["from"], body["to"]
 		return emitOne(out, v)
 	}
-	if _, err := fmt.Fprintf(out, "%s: %v evaluations, fired %v time(s) for %vs, ~%v notification(s)\n",
-		label, v["evaluations"], v["firing_count"], v["firing_seconds"], v["est_notifications"]); err != nil {
+	if _, err := fmt.Fprintf(out, "%s (window %s): %v evaluations, fired %v time(s) for %vs, ~%v notification(s)\n",
+		label, window, v["evaluations"], v["firing_count"], v["firing_seconds"], v["est_notifications"]); err != nil {
 		return err
 	}
 	ts, _ := v["transitions"].([]any)
@@ -146,6 +171,15 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 		}
 	}
 	return nil
+}
+
+// windowText is a window the way --window takes it: whole days as "6d".
+func windowText(d time.Duration) string {
+	d = d.Round(time.Second)
+	if day := 24 * time.Hour; d >= day && d%day == 0 {
+		return fmt.Sprintf("%dd", d/day)
+	}
+	return d.String()
 }
 
 // backtestHint adds what to do to the API's refusal to backtest a rule Watchtower manages.

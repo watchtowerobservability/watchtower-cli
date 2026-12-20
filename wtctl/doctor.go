@@ -126,6 +126,7 @@ func doctorMain(ctx context.Context, args []string, out io.Writer) error {
 	api := fs.String("api", "", "API base URL (default $WT_API, $WT_API_URL)")
 	key := fs.String("key", "", "API key (default $WT_API_KEY)")
 	prj := fs.String("project", "", "project id: also run the project checks of `wtctl health` (default $WT_PROJECT)")
+	prune := fs.Bool("prune", false, "only remove the rate-limit counter files of projects the API answers 404 for")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -133,6 +134,9 @@ func doctorMain(ctx context.Context, args []string, out io.Writer) error {
 		if v != "" { // B5: the global flags, read by the checks through the environment
 			_ = os.Setenv(env, v)
 		}
+	}
+	if *prune {
+		return pruneRateFiles(ctx, out, *asJSON)
 	}
 	diagRuntime = *rt
 	return runDiagnostics(ctx, out, *asJSON, "error", *prj != "")

@@ -576,3 +576,44 @@ func TestApplyWindowOwnsByActorType(t *testing.T) {
 		t.Fatal("another actor type is an edit")
 	}
 }
+
+// Item 3: with `audit_apply_id` an event is an apply's own only when it names that apply or a later
+// one; a PATCH with the same token a second later is an edit, and so is a console write.
+func TestExportSinceByTheStampedApplyID(t *testing.T) {
+	ctx := context.Background()
+	f, c := fake(t, "audit_apply_id")
+	a := withAsync(f)
+	if _, err := applyDocs(t, c, manifests(t, "Monitor m1 {kind: http, interval_s: 60}", "Monitor m2 {kind: http}", "Monitor m3 {kind: http}"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	id := func(i int) any { return f.items["monitors"][i]["id"] }
+	a.list = []map[string]any{
+		{"id": "apl_b", "actor": "api_key:key_ci", "created_at": "2026-12-19T10:00:30Z", "status": "succeeded", "objects": []any{}},
+		{"id": "apl_a", "actor": "api_key:key_ci", "created_at": "2026-12-19T10:00:00Z", "status": "succeeded", "objects": []any{
+			map[string]any{"kind": "monitors", "id": id(0), "method": "POST"}, map[string]any{"kind": "monitors", "id": id(1), "method": "POST"},
+		}},
+	}
+	ev := func(target any, apply string) map[string]any {
+		e := map[string]any{"at": "2026-12-19T10:00:01Z", "actor_type": "api_key", "actor_id": "key_ci", "action": "monitor.updated", "target_type": "monitor", "target_id": target}
+		if apply != "" {
+			e["metadata"] = map[string]any{"apply_id": apply}
+		}
+		return e
+	}
+	next := f.early
+	f.early = func(w http.ResponseWriter, r *http.Request, rel string) bool {
+		if rel != "audit-events" {
+			return next(w, r, rel)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"next_cursor": nil, "data": []any{ev(id(2), "apl_b"), ev(id(1), "apl_a"), ev(id(1), "apl_a"), ev(id(0), "")}})
+		return true
+	}
+	f.items["monitors"][0]["interval_s"] = 120 // the PATCH
+	docs, info, err := c.ExportSince(ctx, []string{"Monitor"}, "apl_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 1 || docs[0].Metadata.Name != "m1" || fmt.Sprint(docs[0].Spec["interval_s"]) != "120" || info.Edited != 1 {
+		t.Fatalf("exported %+v, %+v", docs, info)
+	}
+}

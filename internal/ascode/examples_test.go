@@ -36,7 +36,11 @@ func planExample(t *testing.T, e Example) (map[string]Change, []batchOp) {
 		} else {
 			docs = Overlay(docs, got, f.Name, from)
 		}
-		if !strings.Contains(e.Run, filepath.Base(f.Name)) && !strings.Contains(e.Run, filepath.Dir(f.Name)+"/") {
+		named := strings.Contains(e.Run, filepath.Base(f.Name))
+		for d := filepath.Dir(f.Name); d != "."; d = filepath.Dir(d) { // or a directory above it
+			named = named || strings.Contains(e.Run, d+"/")
+		}
+		if !named {
 			t.Fatalf("%s: the commands never name %s", e.ID, f.Name)
 		}
 	}
@@ -46,7 +50,8 @@ func planExample(t *testing.T, e Example) (map[string]Change, []batchOp) {
 	}
 	f, c := fake(t, "async_apply")
 	a := withAsync(f)
-	for _, env := range exportRe.FindAllStringSubmatch(e.Run, -1) { // the variables the commands export
+	f.items["environments"] = []map[string]any{{"id": "env_1", "name": "production"}} // every project has it
+	for _, env := range exportRe.FindAllStringSubmatch(e.Run, -1) {                   // the variables the commands export
 		t.Setenv(env[1], env[2])
 	}
 	t.Chdir(dir) // a relative write_token_to stays in the test's directory
@@ -113,7 +118,7 @@ func TestExamplesLoadAndPlan(t *testing.T) {
 			}
 		case "defaults-generate":
 			for _, m := range []string{"Monitor/home", "Monitor/api-health", "Monitor/web-health"} {
-				if at(m, "interval_s") != "60" || at(m, "config.timeout_ms") != "5000" {
+				if at(m, "interval_s") != "60" || at(m, "timeout_ms") != "5000" {
 					t.Fatalf("%s lacks the defaults: %v", m, spec(m))
 				}
 			}
@@ -122,7 +127,7 @@ func TestExamplesLoadAndPlan(t *testing.T) {
 			}
 		case "overlays":
 			if at("Monitor/home", "interval_s") != "60" || at("Monitor/home", "config.url") != "https://example.com" ||
-				at("Monitor/home", "config.timeout_ms") != "5000" || at("Monitor/home", "kind") != "http" || len(by) != 2 {
+				at("Monitor/home", "timeout_ms") != "5000" || at("Monitor/home", "kind") != "http" || len(by) != 2 {
 				t.Fatalf("merged: %v (%d objects)", spec("Monitor/home"), len(by))
 			}
 		case "status-page-foreach":
@@ -138,7 +143,7 @@ func TestExamplesLoadAndPlan(t *testing.T) {
 			var body struct{ Repo, Path, Branch, Mode string }
 			dec := json.NewDecoder(strings.NewReader(GitSyncBody))
 			dec.DisallowUnknownFields() // the fields of POST manifest-sources
-			if err := dec.Decode(&body); err != nil || body.Path != e.Files[0].Name || body.Repo == "" || body.Branch == "" || body.Mode != "apply" {
+			if err := dec.Decode(&body); err != nil || body.Path != "ops/watchtower/" || len(by) != 2 || body.Repo == "" || body.Branch == "" || body.Mode != "apply" {
 				t.Fatalf("manifest source %+v, %v", body, err)
 			}
 			if !strings.Contains(e.Run, GitSyncBody) {

@@ -145,7 +145,8 @@ var Kinds = []*Kind{
 	{Name: "CheckSecret", Path: "check-secrets", ByName: true, CreateOnly: true, SecretFields: []string{"value"}},
 	{Name: "IncidentType", Path: "incident-types"},
 	{Name: "Workflow", Path: "workflows"},
-	{Name: "Dashboard", Path: "dashboards", Key: "title", Versioned: true, UpdateOmit: []string{"kind"}},
+	// fromTemplate + service are read by the create only (the server stores the board they build)
+	{Name: "Dashboard", Path: "dashboards", Key: "title", Versioned: true, UpdateOmit: []string{"kind"}, Extras: []string{"fromTemplate", "service"}},
 	{Name: "ServiceCatalog", Path: "catalog/services", Key: "service", ByName: true}, // --prune deletes only entries marked managed-by wtctl; telemetry-discovered services are kept
 	{Name: "AgentConfig", Path: "agent-configs"},
 	{Name: "Pipeline", Path: "pipelines", ops: pipelineOps{}},

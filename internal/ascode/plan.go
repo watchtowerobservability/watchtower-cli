@@ -234,15 +234,22 @@ func (c *Client) Apply(ctx context.Context, plan []Change, dry bool, secrets io.
 	switch {
 	case err == nil || dry || c.ContinueOnError || c.NoRollback:
 	case c.ApplyID != "": // atomic: the server undoes every write of this run, deletes included
-		if msg, rerr := c.RollbackApply(context.WithoutCancel(ctx), c.ApplyID); rerr == nil {
+		msg, rerr := c.RollbackApply(context.WithoutCancel(ctx), c.ApplyID)
+		// this run wrote nothing and the server has nothing either (no such apply): nothing to say
+		nothing := len(j.steps) == 0 && len(j.stuck) == 0
+		switch {
+		case rerr == nil:
 			priorVoid = true
-			err = fmt.Errorf("%w\n%s", err, msg)
+			if !nothing || !strings.HasSuffix(msg, "(0 object(s))") {
+				err = fmt.Errorf("%w\n%s", err, msg)
+			}
 			for i := range j.steps {
 				j.steps[i].void = j.steps[i].secret
 			}
-		} else {
+		case !nothing || !errors.Is(rerr, ErrNotFound):
 			err = fmt.Errorf("%w\nserver rollback of apply %s failed (%v); %s", err, c.ApplyID, rerr, c.rollback(ctx, &j))
 		}
+	case len(j.steps) == 0 && len(j.stuck) == 0:
 	default:
 		err = fmt.Errorf("%w\n%s", err, c.rollback(ctx, &j))
 	}

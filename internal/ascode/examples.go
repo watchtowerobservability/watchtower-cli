@@ -55,7 +55,7 @@ var Examples = []Example{
 		Files: []ExampleFile{{"monitor-defaults.yaml", `apiVersion: watchtower.dev/v1
 kind: Receiver
 metadata: {name: ops-webhook}
-spec: {kind: webhook, config: {url: "https://example.com/hooks/watchtower"}}
+spec: {kind: webhook, secrets: {url: {secretRef: "env:WT_OPS_WEBHOOK_URL"}}}
 ---
 apiVersion: watchtower.dev/v1
 kind: MonitorDefaults
@@ -70,14 +70,15 @@ spec:
     - match: {name: poller.cookie-sales}
       set: {grace_s: 300, severity: page}
 `}},
-		Run: "wtctl plan -f monitor-defaults.yaml\nwtctl apply -f monitor-defaults.yaml"},
+		Run: "export WT_OPS_WEBHOOK_URL=https://example.com/hooks/watchtower\n" +
+			"wtctl plan -f monitor-defaults.yaml\nwtctl apply -f monitor-defaults.yaml"},
 	{ID: "defaults-generate", Keys: "defaults generate forEach template bundle single file watchtower.yaml services item service one file sections",
 		Kinds: []string{"Monitor", "ServiceCatalog"},
 		About: "In the one-file form (watchtower.yaml), defaults: is merged under every object of the kind (maps merge, the\n" +
 			"object wins) and generate: makes one object per value: forEach is `services` (the services section of the\n" +
 			"file) or a list [a, b]; {{item}} (or {{service}}) is replaced in the template.",
 		Files: []ExampleFile{{"watchtower.yaml", `defaults:
-  monitors: {interval_s: 60, config: {timeout_ms: 5000}}
+  monitors: {env: production, interval_s: 60, timeout_ms: 5000}
 services:
   - {name: api}
   - {name: web}
@@ -88,7 +89,7 @@ generate:
     kind: Monitor
     template: {name: "{{service}}-health", kind: http, config: {url: "https://{{service}}.example.com/healthz"}}
 `}},
-		Run: "wtctl validate -f watchtower.yaml\nwtctl plan -f watchtower.yaml"},
+		Run: "wtctl validate -f watchtower.yaml\nwtctl plan -f watchtower.yaml\nwtctl apply -f watchtower.yaml"},
 	{ID: "overlays", Keys: "overlay overlays base environment staging production prod merge patch -f repeat per-environment",
 		Kinds: []string{"Monitor"},
 		About: "Every later -f is merged over the earlier ones by kind + metadata.name: the spec is a JSON merge patch (maps\n" +
@@ -97,7 +98,7 @@ generate:
 		Files: []ExampleFile{{"base.yaml", `apiVersion: watchtower.dev/v1
 kind: Monitor
 metadata: {name: home}
-spec: {kind: http, interval_s: 300, config: {url: "https://staging.example.com", timeout_ms: 5000}}
+spec: {env: production, kind: http, interval_s: 300, timeout_ms: 5000, config: {url: "https://staging.example.com"}}
 `}, {"prod.yaml", `apiVersion: watchtower.dev/v1
 kind: Monitor
 metadata: {name: home}
@@ -106,27 +107,27 @@ spec: {interval_s: 60, config: {url: "https://example.com"}}
 apiVersion: watchtower.dev/v1
 kind: Monitor
 metadata: {name: checkout}
-spec: {kind: http, config: {url: "https://example.com/checkout"}}
+spec: {env: production, kind: http, config: {url: "https://example.com/checkout"}}
 `}},
 		Run: "wtctl plan -f base.yaml -f prod.yaml\nwtctl apply -f base.yaml -f prod.yaml"},
 	{ID: "status-page-foreach", Keys: "StatusPage status page status_pages statusPages components forEach tag tags monitors public group placeholder monitor.name",
 		Kinds: []string{"StatusPage"},
-		About: "A component with forEach instead of monitor: is one component per monitor whose config.tags hold all the listed\n" +
-			"tags, the file's own monitors and the project's live ones, resolved at every plan and apply.\n" +
+		About: "A component with forEach instead of monitor: is one component per monitor whose tags hold all the listed ones\n" +
+			"(tag: a tag or a list), the file's own monitors and the project's live ones, resolved at every plan and apply.\n" +
 			"Placeholders: {{monitor.name}} and {{monitor.tags.<key>}}. The page's incident webhook is read from\n" +
 			"$WT_STATUSPAGE_<NAME>_URL and $WT_STATUSPAGE_<NAME>_SECRET (or `receiver: <name>` of an existing status_page receiver).",
 		Files: []ExampleFile{{"watchtower.yaml", `monitors:
-  - {name: website, kind: http, config: {url: "https://example.com", tags: {public: "true", group: Web}}}
-  - {name: admin, kind: http, config: {url: "https://admin.example.com"}}
+  - {name: website, env: production, kind: http, tags: [public], config: {url: "https://example.com"}}
+  - {name: admin, env: production, kind: http, config: {url: "https://admin.example.com"}}
 status_pages:
   - name: public
     components:
-      - forEach: {monitors: {tag: {public: "true"}}}
+      - forEach: {monitors: {tag: public}}
         name: "{{monitor.name}}"
-        group: "{{monitor.tags.group}}"
+        group: Web
 `}},
-		Run: "export WT_STATUSPAGE_PUBLIC_URL=https://status.example.com/hooks/watchtower WT_STATUSPAGE_PUBLIC_SECRET=<the page's webhook secret>\n" +
-			"wtctl plan -f watchtower.yaml   # shows the Receiver status-public and the Routing change"},
+		Run: "export WT_STATUSPAGE_PUBLIC_URL=https://status.example.com/hooks/watchtower WT_STATUSPAGE_PUBLIC_SECRET=replace-with-the-pages-webhook-secret\n" +
+			"wtctl plan -f watchtower.yaml   # shows the Receiver status-public and the Routing change\nwtctl apply -f watchtower.yaml"},
 	{ID: "dashboard-from-template", Keys: "Dashboard fromTemplate template service-overview service board panels",
 		Kinds: []string{"Dashboard"},
 		About: "fromTemplate + service instead of panels: the server builds the board (request rate, error rate, latency, top\n" +
@@ -140,15 +141,18 @@ spec: {fromTemplate: service-overview, service: api}
 		Run: "wtctl apply -f dashboard.yaml"},
 	{ID: "git-sync-directory", Keys: "git sync git-sync gitsync repository repo directory folder path manifest source manifest-sources branch mode report apply push",
 		Kinds: []string{"Monitor"},
-		About: "The server syncs one file of a repository: keep the project's config in one directory and register the\n" +
-			"watchtower.yaml in it (path is relative to the repository root, default watchtower.yaml). mode report stores\n" +
-			"the drift (GET manifest-drift), mode apply also applies the file after every push. Its objects are stamped\n" +
-			"managed_by config:<repo>@<path>. A directory of several manifest files is applied from CI instead (last line).",
-		Files: []ExampleFile{{"ops/watchtower/watchtower.yaml", `monitors:
-  - {name: home, kind: http, config: {url: "https://example.com"}}
+		About: "The server syncs a directory of a repository (or one file). Every .yaml, .yml and .json below the directory is\n" +
+			"read in path order and synced as one manifest; the same object in two files is an error. mode report stores the\n" +
+			"drift (GET manifest-drift), mode apply also applies it after every push. Objects are stamped\n" +
+			"managed_by config:<repo>@<directory>.",
+		Files: []ExampleFile{{"ops/watchtower/monitors.yaml", `monitors:
+  - {name: home, env: production, kind: http, config: {url: "https://example.com"}}
+`}, {"ops/watchtower/checkout/monitors.yaml", `monitors:
+  - {name: checkout, env: production, kind: http, config: {url: "https://example.com/checkout"}}
 `}},
 		Run: `curl -sS -X POST "$WT_API_URL/v1/projects/$WT_PROJECT/manifest-sources" -H "Authorization: Bearer $WT_API_KEY" -H 'Content-Type: application/json' -d '` + GitSyncBody + `'
-wtctl apply -f ops/watchtower/ --source acme/shop@ops/watchtower --prune`},
+wtctl apply -f ops/watchtower/ --source acme/shop@ops/watchtower
+wtctl plan -f ops/watchtower/ --source acme/shop@ops/watchtower`},
 	{ID: "coolify-deploy-source", Keys: "Coolify deploy source deploy-source CiSource ci-source webhook mapping deployment marker generic service release status env success_values",
 		Kinds: []string{"CiSource"},
 		About: "A deploy hook: Coolify's deployment notifications become deployments (service = application_name, release =\n" +
@@ -176,4 +180,4 @@ spec:
 }
 
 // GitSyncBody is the body of `POST manifest-sources` in the git-sync example.
-const GitSyncBody = `{"repo":"acme/shop","path":"ops/watchtower/watchtower.yaml","branch":"main","mode":"apply"}`
+const GitSyncBody = `{"repo":"acme/shop","path":"ops/watchtower/","branch":"main","mode":"apply"}`

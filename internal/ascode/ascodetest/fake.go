@@ -24,6 +24,7 @@ type Server struct {
 	Secrets []string
 	store   map[string]map[string]map[string]any // kind -> ref -> body
 	seq     int
+	schema  map[string]any // Enforce: the API's OpenAPI document
 }
 
 // Project is the project id the fake serves.
@@ -83,6 +84,10 @@ func reply(w http.ResponseWriter, code int, v any) {
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.schema != nil && r.URL.Path == "/openapi.json" { // public on the real API
+		reply(w, 200, s.schema)
+		return
+	}
 	if r.Header.Get("Authorization") != "Bearer test-key" {
 		reply(w, http.StatusUnauthorized, nil)
 		return
@@ -120,6 +125,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodDelete {
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if s.schema != nil {
+			if problem := s.refuse(r.Method, rel, body); problem != "" {
+				reply(w, http.StatusUnprocessableEntity, map[string]any{"detail": problem})
+				return
+			}
+		}
 	}
 	if s.store[k.Name] == nil {
 		s.store[k.Name] = map[string]map[string]any{}
@@ -171,6 +182,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, k *ascode.Kind, r
 		s.seq++
 		id := fmt.Sprintf("%s_%d", strings.ToLower(k.Name), s.seq)
 		body["id"], body["created_at"], body["version"] = id, "2026-10-29T00:00:00Z", 1
+		if s.schema != nil {
+			asStored(k.Name, body)
+		}
 		st[id] = body
 		out := map[string]any{}
 		for f, v := range body {
@@ -206,7 +220,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, k *ascode.Kind, r
 			reply(w, 200, map[string]any{"name": ref, "unchanged": same})
 			return
 		}
-		if k.NameKey() != "name" || k.Name == "CheckSecret" {
+		if k.NameKey() != "name" || k.NoBodyName || k.Name == "CheckSecret" { // the list names it
 			body[k.NameKey()] = ref
 		}
 		body["created_at"] = "2026-10-29T00:00:00Z"

@@ -117,17 +117,7 @@ func (r *retrier) wait(ctx context.Context, rl *RateLimited) error {
 		r.said = shown
 		p.Notify(ctx, rl.Status, shown)
 	}
-	if r.c.sleep != nil {
-		return r.c.sleep(ctx, d)
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return r.c.pause(ctx, d)
 }
 
 func (c *Client) clock() time.Time {

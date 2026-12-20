@@ -343,6 +343,7 @@ func (c *Client) List(ctx context.Context, k *Kind) (map[string]Item, error) {
 		return out, nil
 	}
 	cursor := ""
+	fresh := 0 // waits for a project that was just created
 	for {
 		var page struct {
 			Data       []map[string]any `json:"data"`
@@ -353,6 +354,15 @@ func (c *Client) List(ctx context.Context, k *Kind) (map[string]Item, error) {
 			q += "&cursor=" + url.QueryEscape(cursor)
 		}
 		if err := c.do(ctx, http.MethodGet, k.Path+q, nil, &page); err != nil {
+			// every project has environments, so right after `project create` a 404 here is the API
+			// not seeing the project yet: wait 1, 2, 4, 8 s, then report it
+			if errors.Is(err, ErrNotFound) && k.Path == "environments" && c.Retry.MaxWait > 0 && fresh < 4 {
+				if werr := c.pause(ctx, time.Second<<fresh); werr != nil {
+					return nil, werr
+				}
+				fresh++
+				continue
+			}
 			return nil, err
 		}
 		for _, b := range page.Data {
