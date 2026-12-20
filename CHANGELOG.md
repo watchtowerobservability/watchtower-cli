@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.0 (2026-12-20)
+
+- Fixed: `alerts backtest --window 7d` of a rule whose interval cannot hold 7 days failed with 422. The window is now shortened to the longest one that fits and the line says so (`window 6d, shortened from 7d: ...`; `--json`: `requested_window`). A manifest `backtest.window` behaves the same.
+- Monitor (check) and SLO burn rules can be backtested (needs the server of 2026-12-20).
+- `keys create` takes `--scopes` as well as `--scope`; `keys --help` and its usage show that `--write-env` is required and list the scopes, and a wrong argument count prints the `keys` usage.
+
 ## 0.17.0 (2026-12-20)
 
 - Fixed: the manifest examples of `wtctl how` / `wtctl schema --examples` now apply unchanged to an empty project and then plan as no change (receiver URL under `secrets.url`, `env: production` on every monitor, `timeout_ms` at spec level, monitor `tags`). Every example is applied by the tests against a fake that enforces the API schema.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +13,9 @@ import (
 )
 
 const keysUsage = `usage: wtctl keys ls
-       wtctl keys create <name> --scope ingest:logs,ingest:traces [--env production] [--write-env <file>] [--env-var WT_INGEST_KEY]
+       wtctl keys create <name> --scope ingest:logs,ingest:traces --write-env <file> [--env production] [--env-var WT_INGEST_KEY]
+         (check-ins: wtctl keys create cron --scope ingest:checkins --write-env .env; scopes: ingest:{logs,traces,metrics,
+          errors,checkins,profiles,rum,alerts,feedback,activity}, agent:fleet, probes:read, {read,test,erase}:activity)
        wtctl keys rotate <name|id> --write-env <file> [--env-var WT_INGEST_KEY]
        wtctl erase user --value <id> [--subject-key user.id] [--signals logs,traces,errors] [--reason text] [--preview]
        (keys are the project's credentials, always bound to --project; the secret goes only to --write-env, 0600)`
@@ -23,13 +26,17 @@ func keysMain(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(keysUsage)
 	}
+	if a := args[0]; a == "-h" || a == "--help" || a == "help" {
+		_, err := fmt.Fprintln(out, keysUsage)
+		return err
+	}
 	var o apiOpts
 	fs := newAPIFlags("keys "+args[0], &o)
 	envFile := fs.String("write-env", "", "env file the secret is written to (created 0600)")
 	envVar := fs.String("env-var", "WT_INGEST_KEY", "variable name in --write-env")
 	switch args[0] {
 	case "ls", "list":
-		_, base, err := parseSub(fs, &o, args[1:], 0)
+		_, base, err := keySub(fs, &o, args[1:], 0)
 		if err != nil {
 			return err
 		}
@@ -39,10 +46,11 @@ func keysMain(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return o.emit(out, rows, "id", "name", "prefix", "scopes", "last_used_at", "revoked_at")
 	case "create":
-		scope := fs.String("scope", "", "comma-separated scopes, e.g. ingest:logs,ingest:traces,ingest:errors")
+		scope := fs.String("scope", "", "comma-separated scopes, e.g. ingest:logs,ingest:checkins (required)")
+		fs.StringVar(scope, "scopes", "", "same as --scope")
 		env := fs.String("env", "production", "environment name or id")
 		bind := fs.Bool("bind-project", true, "a project credential is always bound to --project; false is refused")
-		pos, base, err := parseSub(fs, &o, args[1:], 1)
+		pos, base, err := keySub(fs, &o, args[1:], 1)
 		if err != nil {
 			return err
 		}
@@ -63,7 +71,7 @@ func keysMain(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return saveSecret(out, o.json, v, *envFile, *envVar)
 	case "rotate":
-		pos, base, err := parseSub(fs, &o, args[1:], 1)
+		pos, base, err := keySub(fs, &o, args[1:], 1)
 		if err != nil {
 			return err
 		}
@@ -90,6 +98,15 @@ func keysMain(ctx context.Context, args []string, out io.Writer) error {
 		return saveSecret(out, o.json, v, *envFile, *envVar)
 	}
 	return errors.New(keysUsage)
+}
+
+// keySub is parseSub with keys' own usage for a wrong number of names.
+func keySub(fs *flag.FlagSet, o *apiOpts, args []string, npos int) ([]string, string, error) {
+	pos, base, err := parseSub(fs, o, args, npos)
+	if err != nil && err.Error() == opsUsage {
+		err = errors.New(keysUsage)
+	}
+	return pos, base, err
 }
 
 // saveSecret writes the response's one-time token into the env file and prints the key without it.

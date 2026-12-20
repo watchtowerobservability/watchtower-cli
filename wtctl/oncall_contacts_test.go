@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -76,15 +75,5 @@ func TestReceiverTestLineNeverPrintsNil(t *testing.T) {
 		if strings.Contains(l, "<nil>") {
 			t.Fatalf("nil printed: %q", l)
 		}
-	}
-}
-
-func TestBacktestHintForManagedRules(t *testing.T) {
-	err := backtestHint(errors.New(`POST u: 422 Unprocessable Entity: {"detail":"managed rules cannot be backtested"}`))
-	if !strings.Contains(err.Error(), "hint: backtest a copy") {
-		t.Fatalf("no hint: %v", err)
-	}
-	if e := errors.New("other"); backtestHint(e) != e {
-		t.Fatal("other errors must pass through")
 	}
 }

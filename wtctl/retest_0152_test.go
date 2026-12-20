@@ -73,8 +73,8 @@ func TestHowAndSchemaShowExamplesThatValidate(t *testing.T) {
 	}
 }
 
-// Retest item 7: without --window the backtest is tried again with a range that fits the
-// evaluation cap; a window the caller named is sent once and the refusal reported.
+// Retest item 7: a backtest is tried again with a range that fits the evaluation cap, and a
+// window the caller named that had to be shortened is said to be.
 func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 	var spans []time.Duration
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,10 +110,13 @@ func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 		t.Fatalf("out %q, ranges %v", out.String(), spans)
 	}
 	spans = nil
+	out.Reset()
 	var o2 apiOpts
-	err := alertsBacktest(context.Background(), newAPIFlags("alerts backtest", &o2), &o2, append([]string{"errors", "--window", "7d"}, conn...), &out)
-	if err == nil || !strings.Contains(err.Error(), "2016 evaluations") || len(spans) != 1 {
-		t.Fatalf("a named window is sent as it is: %v, %v", err, spans)
+	if err := alertsBacktest(context.Background(), newAPIFlags("alerts backtest", &o2), &o2, append([]string{"errors", "--window", "7d"}, conn...), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "errors (window 33h36m0s, shortened from 7d: ") || len(spans) != 2 || spans[0] != 7*24*time.Hour {
+		t.Fatalf("out %q, ranges %v", out.String(), spans)
 	}
 }
 

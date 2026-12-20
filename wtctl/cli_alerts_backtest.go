@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/watchtowerobservability/watchtower-cli/internal/ascode"
@@ -16,7 +15,8 @@ import (
 
 // alertsBacktest is `wtctl alerts backtest <rule|file.yaml> [--window 7d]` (F14): replay a live rule,
 // or every AlertRule of a manifest file before it exists, and print how often it would have fired
-// and when. Without --window a rule is replayed over the longest range the API takes for it.
+// and when. Without --window a rule is replayed over the longest range the API takes for it; a
+// longer --window than that is shortened to it, and the result says so.
 func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []string, out io.Writer) error {
 	since := daysDur(24 * time.Hour)
 	fs.Var(&since, "since", "how far back to replay the rule (30m, 24h, 7d)")
@@ -44,27 +44,25 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 		}
 		return err
 	}
-	every := 0.0
+	var rule map[string]any // its interval decides what a range can hold
+	if err := call(ctx, http.MethodGet, base+"/alert-rules/"+url.PathEscape(id), o.key, nil, &rule); err != nil {
+		return err
+	}
+	every, _ := rule["every_s"].(float64)
 	if fit {
-		var rule map[string]any
-		if err := call(ctx, http.MethodGet, base+"/alert-rules/"+url.PathEscape(id), o.key, nil, &rule); err != nil {
-			return err
-		}
-		every, _ = rule["every_s"].(float64)
 		from = now.Add(-longestWindow(every))
 	}
 	body := map[string]any{"rule_id": id, "from": from.Format(time.RFC3339), "to": now.Format(time.RFC3339)}
-	return backtestRun(ctx, base, o, pos[0], body, every, fit, out)
+	return backtestRun(ctx, base, o, pos[0], body, every, !fit, out)
 }
 
 // longestWindow is the longest range a backtest of a rule evaluated every everyS seconds can hold:
 // 30 days, or 8640 evaluations (a rule with a smaller cap is shortened after the refusal).
 func longestWindow(everyS float64) time.Duration {
-	const most = 30 * 24 * time.Hour
 	if everyS <= 0 {
 		everyS = 60 // the API's default interval
 	}
-	return min(most, time.Duration(8640*everyS*float64(time.Second)))
+	return min(mostRange, time.Duration(8640*everyS*float64(time.Second)))
 }
 
 // backtestRange is the replayed range; fit: no window was named.
@@ -110,29 +108,48 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, r b
 			from = r.to.Add(-longestWindow(every))
 		}
 		body := map[string]any{"rule": rule, "from": from.Format(time.RFC3339), "to": r.to.Format(time.RFC3339)}
-		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, every, r.fit, out); err != nil {
+		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, every, !r.fit, out); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// mostRange is the longest range the API replays.
+const mostRange = 30 * 24 * time.Hour
+
 // backtestRun posts one backtest, polls a long one's job, and prints the result with fire times.
-// With fit, a range the API refuses for holding too many evaluations is shortened until it fits.
-func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, every float64, fit bool, out io.Writer) error {
+// A range longer than 30 days, or one the API refuses for holding too many evaluations, is
+// shortened until it fits; a named window that was is said to be.
+func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, every float64, named bool, out io.Writer) error {
 	var v map[string]any
+	asked := time.Duration(0) // the window before it was shortened
+	span := func() (time.Time, time.Time) {
+		from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
+		to, _ := time.Parse(time.RFC3339, fmt.Sprint(body["to"]))
+		return from, to
+	}
+	shorten := func(d time.Duration) {
+		from, to := span()
+		if asked == 0 {
+			asked = to.Sub(from)
+		}
+		body["from"] = to.Add(-d).Format(time.RFC3339)
+	}
+	if from, to := span(); to.Sub(from) > mostRange {
+		shorten(mostRange)
+	}
 	for {
 		err := call(ctx, http.MethodPost, base+"/alert-rules:backtest", o.key, body, &v)
 		if err == nil {
 			break
 		}
-		from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
-		to, _ := time.Parse(time.RFC3339, fmt.Sprint(body["to"]))
+		from, to := span()
 		short, ok := ascode.FitWindow(err, every, to.Sub(from))
-		if !fit || !ok {
-			return backtestHint(err)
+		if !ok {
+			return err
 		}
-		body["from"] = to.Add(-short).Format(time.RFC3339)
+		shorten(short)
 	}
 	// a long range answers 202 with a job: poll it
 	for jid, _ := v["id"].(string); jid != "" && v["transitions"] == nil; {
@@ -153,15 +170,20 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 			return err
 		}
 	}
-	from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
-	to, _ := time.Parse(time.RFC3339, fmt.Sprint(body["to"]))
-	window := windowText(to.Sub(from))
+	from, to := span()
+	window, note := ascode.WindowText(to.Sub(from)), ""
+	if named && asked > 0 {
+		note = ", shortened from " + ascode.WindowText(asked) + ": the longest range the API replays for this rule"
+	}
 	if o.json {
 		v["window"], v["from"], v["to"] = window, body["from"], body["to"]
+		if named && asked > 0 {
+			v["requested_window"] = ascode.WindowText(asked)
+		}
 		return emitOne(out, v)
 	}
-	if _, err := fmt.Fprintf(out, "%s (window %s): %v evaluations, fired %v time(s) for %vs, ~%v notification(s)\n",
-		label, window, v["evaluations"], v["firing_count"], v["firing_seconds"], v["est_notifications"]); err != nil {
+	if _, err := fmt.Fprintf(out, "%s (window %s%s): %v evaluations, fired %v time(s) for %vs, ~%v notification(s)\n",
+		label, window, note, v["evaluations"], v["firing_count"], v["firing_seconds"], v["est_notifications"]); err != nil {
 		return err
 	}
 	ts, _ := v["transitions"].([]any)
@@ -171,21 +193,4 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 		}
 	}
 	return nil
-}
-
-// windowText is a window the way --window takes it: whole days as "6d".
-func windowText(d time.Duration) string {
-	d = d.Round(time.Second)
-	if day := 24 * time.Hour; d >= day && d%day == 0 {
-		return fmt.Sprintf("%dd", d/day)
-	}
-	return d.String()
-}
-
-// backtestHint adds what to do to the API's refusal to backtest a rule Watchtower manages.
-func backtestHint(err error) error {
-	if err != nil && strings.Contains(err.Error(), "managed rules cannot be backtested") {
-		return fmt.Errorf("%w\nhint: backtest a copy instead: `wtctl export --kinds AlertRule --out rules/`, or write the rule to rule.yaml, then `wtctl alerts backtest rule.yaml`", err)
-	}
-	return err
 }

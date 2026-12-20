@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,6 +64,33 @@ func TestKeysRotateWritesEnvNeverPrints(t *testing.T) {
 	}
 	if st, _ := os.Stat(file); st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+}
+
+// `--scopes` is taken as `--scope`, and a missing name answers with the keys usage.
+func TestKeysCreateFlagsAreForgiving(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"data":[{"id":"env_1","name":"production"}],"next_cursor":null}`))
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"name":"cron","prefix":"p","token":"wti_x"}`))
+	}))
+	defer srv.Close()
+	conn := []string{"--api", srv.URL, "--key", "k", "--project", "prj_1"}
+	var out bytes.Buffer
+	file := filepath.Join(t.TempDir(), ".env")
+	args := append([]string{"create", "cron", "--scopes", "ingest:checkins", "--write-env", file}, conn...)
+	if err := keysMain(context.Background(), args, &out); err != nil || !strings.Contains(body, `"ingest:checkins"`) {
+		t.Fatalf("%v: %s", err, body)
+	}
+	err := keysMain(context.Background(), append([]string{"create"}, conn...), &out)
+	if err == nil || err.Error() != keysUsage {
+		t.Fatalf("usage: %v", err)
 	}
 }
 

@@ -103,6 +103,15 @@ func at(m map[string]any, path string) any {
 	return cur
 }
 
+// WindowText is a window the way a backtest takes it: whole days as "6d".
+func WindowText(d time.Duration) string {
+	d = d.Round(time.Second)
+	if day := 24 * time.Hour; d >= day && d%day == 0 {
+		return fmt.Sprintf("%dd", d/day)
+	}
+	return d.String()
+}
+
 // window parses 7d, 12h, 30m.
 func window(s string) (time.Duration, error) {
 	if d, ok := strings.CutSuffix(s, "d"); ok {
@@ -143,8 +152,8 @@ func (c *Client) backtest(ctx context.Context, ch Change) (string, []string) {
 	}
 	where := "AlertRule/" + ch.Name + " backtest"
 	ws, _ := bt["window"].(string)
-	fit := ws == "" // the default window shrinks to what the rule's interval allows
-	if fit {
+	named := ws != ""
+	if !named {
 		ws = "7d"
 	}
 	win, err := window(ws)
@@ -184,11 +193,19 @@ func (c *Client) backtest(ctx context.Context, ch Change) (string, []string) {
 			break
 		}
 		short, ok := FitWindow(err, every, win)
-		if !fit || !ok {
+		if !ok {
 			return "", []string{fmt.Sprintf("%s: %v", where, err)}
 		}
-		win, ws = short, short.String()
+		win = short
 		body["from"] = to.Add(-win).Format(time.RFC3339)
+	}
+	// a window the rule's interval cannot hold is shortened, named or not, and the line says so
+	if asked, _ := window(ws); win != asked {
+		if was := ws; named {
+			ws = WindowText(win) + " (shortened from " + was + ": the API's evaluation cap)"
+		} else {
+			ws = WindowText(win)
+		}
 	}
 	if float64(out.FiringCount) > maxF {
 		return "", []string{fmt.Sprintf("%s: would have fired %d times in %s, limit %v: over", where, out.FiringCount, ws, maxF)}

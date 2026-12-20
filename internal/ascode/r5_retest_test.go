@@ -87,8 +87,8 @@ func TestResumeAfterAKillPrintsTheEarlierSecretsOnce(t *testing.T) {
 	}
 }
 
-// Retest item 7: a backtest with the default window is tried again with what the evaluation cap
-// allows at the rule's interval; a window the caller named is kept and the refusal reported.
+// Retest item 7: a backtest is tried again with what the evaluation cap allows at the rule's
+// interval, and a named window that had to be shortened is said to be.
 func TestBacktestDefaultWindowFitsTheEvaluationCap(t *testing.T) {
 	refusal := errors.New(`POST alert-rules:backtest: 422 Unprocessable Entity: {"detail":"the range holds more than 8640 evaluations; shorten it or raise every_s"}`)
 	for _, tc := range []struct {
@@ -128,14 +128,15 @@ func TestBacktestDefaultWindowFitsTheEvaluationCap(t *testing.T) {
 		return planOf(t, c, "AlertRule r1 {every_s: 60, backtest: "+backtest+"}")[0]
 	}
 	note, probs := c.backtest(context.Background(), rule("{maxFires: 3}"))
-	if len(probs) != 0 || !strings.Contains(note, "would have fired 1 times in 144h0m0s") {
+	if len(probs) != 0 || !strings.Contains(note, "would have fired 1 times in 6d,") {
 		t.Fatalf("default window: %q, %v", note, probs)
 	}
 	if len(spans) != 2 || spans[0] != 7*24*time.Hour || spans[1] != 6*24*time.Hour {
 		t.Fatalf("ranges asked: %v", spans)
 	}
-	if _, probs = c.backtest(context.Background(), rule("{window: 7d, maxFires: 3}")); len(probs) != 1 || !strings.Contains(probs[0], "8640 evaluations") || len(spans) != 3 {
-		t.Fatalf("a named window is not shrunk: %v, %v", probs, spans)
+	note, probs = c.backtest(context.Background(), rule("{window: 7d, maxFires: 3}"))
+	if len(probs) != 0 || !strings.Contains(note, "in 6d (shortened from 7d: ") {
+		t.Fatalf("named window: %q, %v", note, probs)
 	}
 }
 
