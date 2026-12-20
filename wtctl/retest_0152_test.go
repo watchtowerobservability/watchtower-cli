@@ -88,10 +88,10 @@ func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 			var in struct{ From, To time.Time }
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			spans = append(spans, in.To.Sub(in.From))
-			if in.To.Sub(in.From) > 2016*time.Minute { // a rule with the lower cap
+			if in.To.Sub(in.From) > 720*time.Minute { // a rule with the lower cap
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(http.StatusUnprocessableEntity)
-				_, _ = w.Write([]byte(`{"title":"Unprocessable","status":422,"detail":"the range holds more than 2016 evaluations; shorten it or raise every_s"}`))
+				_, _ = w.Write([]byte(`{"title":"Unprocessable","status":422,"detail":"the range holds more than 720 evaluations; shorten it or raise every_s"}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"evaluations":8640,"firing_count":2,"firing_seconds":60,"est_notifications":2,"transitions":[]}`))
@@ -106,7 +106,7 @@ func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 	if err := alertsBacktest(context.Background(), newAPIFlags("alerts backtest", &o), &o, append([]string{"errors"}, conn...), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "errors (window 33h36m0s): 8640 evaluations, fired 2 time(s)") || len(spans) != 2 || spans[0] != 6*24*time.Hour || spans[1] != 2016*time.Minute {
+	if !strings.Contains(out.String(), "errors (window 12h0m0s): 8640 evaluations, fired 2 time(s)") || len(spans) != 2 || spans[0] != 24*time.Hour || spans[1] != 720*time.Minute {
 		t.Fatalf("out %q, ranges %v", out.String(), spans)
 	}
 	spans = nil
@@ -115,7 +115,7 @@ func TestAlertsBacktestDefaultWindowFitsTheCap(t *testing.T) {
 	if err := alertsBacktest(context.Background(), newAPIFlags("alerts backtest", &o2), &o2, append([]string{"errors", "--window", "7d"}, conn...), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "errors (window 33h36m0s, shortened from 7d: ") || len(spans) != 2 || spans[0] != 7*24*time.Hour {
+	if !strings.Contains(out.String(), "errors (window 12h0m0s, shortened from 7d: ") || len(spans) != 2 || spans[0] != 7*24*time.Hour {
 		t.Fatalf("out %q, ranges %v", out.String(), spans)
 	}
 }

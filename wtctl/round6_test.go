@@ -79,8 +79,8 @@ func TestDoctorPruneRemovesOnlyMissingProjects(t *testing.T) {
 	}
 }
 
-// Item 5c: without --window a rule is replayed over the longest range that fits, and it is named.
-func TestBacktestWithoutWindowUsesTheLongest(t *testing.T) {
+// Item 5c: without --window a rule is replayed over 1440 evaluations, and the window is named.
+func TestBacktestWithoutWindowNamesItsDefault(t *testing.T) {
 	var from, to string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -101,11 +101,11 @@ func TestBacktestWithoutWindowUsesTheLongest(t *testing.T) {
 	if err := alertsMain(context.Background(), args, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "errors (window 6d): 8640 evaluations") {
+	if !strings.HasPrefix(out.String(), "errors (window 1d): 8640 evaluations") {
 		t.Fatalf("%s (%s to %s)", out.String(), from, to)
 	}
 	out.Reset()
-	if err := alertsMain(context.Background(), append([]string{"backtest", "--json"}, args[1:]...), &out); err != nil || !strings.Contains(out.String(), `"window": "6d"`) {
+	if err := alertsMain(context.Background(), append([]string{"backtest", "--json"}, args[1:]...), &out); err != nil || !strings.Contains(out.String(), `"window": "1d"`) {
 		t.Fatalf("%v %s", err, out.String())
 	}
 }

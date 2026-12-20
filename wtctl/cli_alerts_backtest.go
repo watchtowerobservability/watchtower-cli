@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -27,7 +28,7 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 	}
 	now := time.Now().UTC()
 	from := now.Add(-time.Duration(since))
-	fit := true // no window named: the longest one the rule allows (a digest keeps the 24 h)
+	fit := true // no window named: what the rule's interval replays in seconds (a digest keeps the 24 h)
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "since" || f.Name == "window" {
 			fit = false
@@ -50,19 +51,19 @@ func alertsBacktest(ctx context.Context, fs *flag.FlagSet, o *apiOpts, args []st
 	}
 	every, _ := rule["every_s"].(float64)
 	if fit {
-		from = now.Add(-longestWindow(every))
+		from = now.Add(-defaultWindow(every))
 	}
 	body := map[string]any{"rule_id": id, "from": from.Format(time.RFC3339), "to": now.Format(time.RFC3339)}
 	return backtestRun(ctx, base, o, pos[0], body, every, !fit, out)
 }
 
-// longestWindow is the longest range a backtest of a rule evaluated every everyS seconds can hold:
-// 30 days, or 8640 evaluations (a rule with a smaller cap is shortened after the refusal).
-func longestWindow(everyS float64) time.Duration {
+// defaultWindow is the range replayed when none is named, for a rule evaluated every everyS
+// seconds: 1440 evaluations, which answers in seconds, at most 30 days.
+func defaultWindow(everyS float64) time.Duration {
 	if everyS <= 0 {
 		everyS = 60 // the API's default interval
 	}
-	return min(mostRange, time.Duration(8640*everyS*float64(time.Second)))
+	return min(mostRange, time.Duration(1440*everyS*float64(time.Second)))
 }
 
 // backtestRange is the replayed range; fit: no window was named.
@@ -105,7 +106,7 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, r b
 		}
 		from := r.from
 		if r.fit {
-			from = r.to.Add(-longestWindow(every))
+			from = r.to.Add(-defaultWindow(every))
 		}
 		body := map[string]any{"rule": rule, "from": from.Format(time.RFC3339), "to": r.to.Format(time.RFC3339)}
 		if err := backtestRun(ctx, base, o, "AlertRule/"+ch.Name, body, every, !r.fit, out); err != nil {
@@ -118,11 +119,26 @@ func backtestFile(ctx context.Context, base string, o *apiOpts, file string, r b
 // mostRange is the longest range the API replays.
 const mostRange = 30 * 24 * time.Hour
 
+// backtestWait is how long one backtest may take before the CLI gives up on it (a var for tests).
+var backtestWait = 2 * time.Minute
+
 // backtestRun posts one backtest, polls a long one's job, and prints the result with fire times.
 // A range longer than 30 days, or one the API refuses for holding too many evaluations, is
 // shortened until it fits; a named window that was is said to be.
 func backtestRun(ctx context.Context, base string, o *apiOpts, label string, body map[string]any, every float64, named bool, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, backtestWait)
+	defer cancel()
 	var v map[string]any
+	late := func(err error) error {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return err
+		}
+		progress := ""
+		if v["total"] != nil {
+			progress = fmt.Sprintf(" (%v of %v evaluations done)", v["done"], v["total"])
+		}
+		return fmt.Errorf("the backtest did not finish within %s%s; replay a shorter --window", ascode.WindowText(backtestWait), progress)
+	}
 	asked := time.Duration(0) // the window before it was shortened
 	span := func() (time.Time, time.Time) {
 		from, _ := time.Parse(time.RFC3339, fmt.Sprint(body["from"]))
@@ -147,7 +163,7 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 		from, to := span()
 		short, ok := ascode.FitWindow(err, every, to.Sub(from))
 		if !ok {
-			return err
+			return late(err)
 		}
 		shorten(short)
 	}
@@ -163,17 +179,20 @@ func backtestRun(ctx context.Context, base string, o *apiOpts, label string, bod
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
+			return late(ctx.Err())
+		case <-time.After(time.Second):
 		}
 		if err := call(ctx, http.MethodGet, base+"/alert-rules/backtest-jobs/"+url.PathEscape(jid), o.key, nil, &v); err != nil {
-			return err
+			return late(err)
 		}
 	}
 	from, to := span()
 	window, note := ascode.WindowText(to.Sub(from)), ""
 	if named && asked > 0 {
 		note = ", shortened from " + ascode.WindowText(asked) + ": the longest range the API replays for this rule"
+	}
+	if v["incomplete"] == true {
+		note += ", INCOMPLETE: the server's time limit cut it short; replay a shorter --window"
 	}
 	if o.json {
 		v["window"], v["from"], v["to"] = window, body["from"], body["to"]

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.0 (2026-12-20)
+
+### Fixed
+
+- `alerts backtest` without `--window` answers in seconds: it replays 1440 evaluations at the rule's interval (1 day at `every_s: 60`) and prints the window
+- `alerts backtest` gives up after 2 minutes with a message instead of waiting on a long job, and marks a replay the server cut short as `INCOMPLETE`
+
 ## 0.18.0 (2026-12-20)
 
 - Fixed: `alerts backtest --window 7d` of a rule whose interval cannot hold 7 days failed with 422. The window is now shortened to the longest one that fits and the line says so (`window 6d, shortened from 7d: ...`; `--json`: `requested_window`). A manifest `backtest.window` behaves the same.
