@@ -41,6 +41,9 @@ func TestValidateChecksFieldsOffline(t *testing.T) {
 
 func TestBundledSchemaMatchesDocs(t *testing.T) {
 	docs, err := os.ReadFile("../../docs/product/watchtower.schema.json")
+	if os.IsNotExist(err) {
+		t.Skip("docs/ exists only in the monorepo, not in the CLI mirror")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
