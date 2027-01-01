@@ -17,7 +17,8 @@ func scratchURL(dir string) string {
 }
 
 // withScratchPG runs fn against a private, empty Postgres cluster (initdb + pg_ctl from the image, so it
-// must not run as root) in a temp dir, then stops and deletes it.
+// must not run as root) in a temp dir, then stops and deletes it. The server logs to a file: left on the
+// inherited pipe, the running postmaster keeps runCmd's output pipe open and pg_ctl "never returns".
 func withScratchPG(ctx context.Context, fn func(url string) error) error {
 	dir, err := os.MkdirTemp("", "wt-scratch-")
 	if err != nil {
@@ -29,7 +30,7 @@ func withScratchPG(ctx context.Context, fn func(url string) error) error {
 		return err
 	}
 	ctl := envOr("WT_PG_CTL", "pg_ctl")
-	if _, err := runCmd(ctx, ctl, "-D", data, "-w", "-t", "120", "-o", scratchPGOpts+" -c unix_socket_directories="+dir, "start"); err != nil {
+	if _, err := runCmd(ctx, ctl, "-D", data, "-w", "-t", "120", "-l", filepath.Join(dir, "pg.log"), "-o", scratchPGOpts+" -c unix_socket_directories="+dir, "start"); err != nil {
 		return err
 	}
 	defer func() { _, _ = runCmd(context.WithoutCancel(ctx), ctl, "-D", data, "-m", "immediate", "stop") }()

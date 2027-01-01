@@ -38,6 +38,12 @@ func debugKind(head []byte) string {
 // Files of an unknown kind are skipped with a note, except ProGuard mappings, which are text and
 // are recognised by the name mapping*.txt, and Unity IL2CPP line maps (LineNumberMappings.json).
 func debugFilesUpload(ctx context.Context, o artifactOpts, paths []string, out io.Writer) error {
+	return debugFilesUploadWhere(ctx, o, paths, out, nil)
+}
+
+// debugFilesUploadWhere is debugFilesUpload limited to the files `want` accepts (nil: all); it
+// is given the detected kind, the file name and its bytes. A refused file is skipped with a note.
+func debugFilesUploadWhere(ctx context.Context, o artifactOpts, paths []string, out io.Writer, want func(kind, name string, data []byte) string) error {
 	uploaded := 0
 	for _, root := range paths {
 		st, err := os.Stat(root)
@@ -64,6 +70,10 @@ func debugFilesUpload(ctx context.Context, o artifactOpts, paths []string, out i
 					continue
 				}
 				for _, sl := range slices {
+					if why := refuse(want, "macho", n+"."+sl.arch, sl.data); why != "" {
+						fmt.Fprintf(out, "skipped %s.%s (%s)\n", n, sl.arch, why)
+						continue
+					}
 					if err := uploadArtifact(ctx, o, "macho", n+"."+sl.arch, sl.data); err != nil {
 						return err
 					}
@@ -86,6 +96,10 @@ func debugFilesUpload(ctx context.Context, o artifactOpts, paths []string, out i
 				fmt.Fprintf(out, "skipped %s (not an ELF, Mach-O, PDB or ProGuard file)\n", n)
 				continue
 			}
+			if why := refuse(want, kind, n, data); why != "" {
+				fmt.Fprintf(out, "skipped %s (%s)\n", n, why)
+				continue
+			}
 			if err := uploadArtifact(ctx, o, kind, n, data); err != nil {
 				return err
 			}
@@ -97,6 +111,13 @@ func debugFilesUpload(ctx context.Context, o artifactOpts, paths []string, out i
 		return errors.New("no debug files found")
 	}
 	return nil
+}
+
+func refuse(want func(kind, name string, data []byte) string, kind, name string, data []byte) string {
+	if want == nil {
+		return ""
+	}
+	return want(kind, name, data)
 }
 
 func debugFilesMain(ctx context.Context, args []string, out io.Writer) error {

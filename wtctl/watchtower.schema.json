@@ -1,5 +1,8 @@
 {
   "$defs": {
+    "Action": {
+      "$ref": "#/components/schemas/RecoveryActionRequest"
+    },
     "ActivityFrameAncestors": {
       "$ref": "#/components/schemas/ActivityFrameAncestors"
     },
@@ -4505,6 +4508,125 @@
         ],
         "type": "object"
       },
+      "RecoveryActionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cooldown_s": {
+            "description": "Least seconds between two calls of this action (30 to 86400, default 600).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "deploy_quiet_s": {
+            "description": "A deploy marker of the same service younger than this holds the action back (0 to 86400, default 600).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "description": "Record what would be called without calling it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "headers": {
+            "description": "Public headers; values are returned as given.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "max_attempts": {
+            "description": "Calls per incident before it stops and escalates (1 to 10, default 2).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "method": {
+            "description": "Custom actions: GET, POST, PUT, PATCH or DELETE (default POST).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "min_locations": {
+            "description": "Probe locations that must report the failure (1 to 20, default 2).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "monitor_id": {
+            "description": "The monitor whose alert runs the action (`POST /actions`; the scoped routes take it from the path).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "description": "Parameters of the preset.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "preset": {
+            "description": "A built-in preset (see `GET /action-presets`); it sets the method, URL and body.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_id": {
+            "description": "The alert rule whose alert runs the action; exactly one of `monitor_id` and `rule_id`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secrets": {
+            "description": "Write-only header values. With a preset, `token` is the auth token. A value may be a\n`wt+secret://\u003cstore\u003e/\u003cpath\u003e#\u003ckey\u003e` reference read at call time. On replace, omit to keep\nthe stored ones.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Custom actions: an https URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "RecoveryExpr": {
         "additionalProperties": false,
         "description": "A second `PromQL` expression that decides when a firing group may resolve (Zabbix-style\nrecovery expression, e.g. \"error rate low AND queue drained\"). A firing group resolves only\nwhile the primary condition is clear AND this expression, evaluated over the same window, has\n`value op` true for the group with the same labels; a missing or failed result keeps it firing.",
@@ -8209,6 +8331,16 @@
     {
       "properties": {
         "kind": {
+          "const": "Action"
+        },
+        "spec": {
+          "$ref": "#/$defs/Action"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
           "const": "Slo"
         },
         "spec": {
@@ -8453,6 +8585,7 @@
     },
     "kind": {
       "enum": [
+        "Action",
         "ActivityFrameAncestors",
         "ActivityTheme",
         "AdaptiveSampling",

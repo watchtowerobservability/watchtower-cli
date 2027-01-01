@@ -135,6 +135,11 @@ var Kinds = []*Kind{
 	{Name: "Silence", Path: "silences", Key: "comment"}, // a silence has no name: its comment is the identity
 	{Name: "Monitor", Path: "monitors", Extras: []string{"slo"}, ExportOmit: []string{"last_run_at", "rule_id"}, Refs: []Ref{{From: "env", To: "env_id", Kind: "Environment"}}},
 	monitorDefaultsKind,
+	// A recovery action (WT-H15): a call fired when its monitor or alert rule alerts. After Monitor and AlertRule, which it
+	// names; `secrets` (token = the preset's auth token, any other key = a header name) are only ever secretRefs.
+	{Name: "Action", Path: "actions", SecretFields: []string{"secrets"}, DropNull: true,
+		ExportOmit: []string{"secret_names", "last_run_at"},
+		Refs:       []Ref{{From: "monitor", To: "monitor_id", Kind: "Monitor"}, {From: "alert_rule", To: "rule_id", Kind: "AlertRule"}}},
 	{Name: "Slo", Path: "slos", Refs: []Ref{
 		{From: "env", To: "env_id", Kind: "Environment"},
 		{From: "sli.availability.monitor", Kind: "Monitor"},

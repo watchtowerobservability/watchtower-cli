@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -106,43 +105,32 @@ func runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// pgDump runs pg_dump --format=custom into a temp file and returns its bytes. snapshot, when set, is an
+// pgDump runs pg_dump --format=custom into a temp file and returns its path (the caller removes it). snapshot, when set, is an
 // exported snapshot (pg_export_snapshot) the dump reads, so it matches row counts taken in that snapshot.
-func pgDump(ctx context.Context, pgURL, snapshot string) ([]byte, error) {
-	f, err := os.CreateTemp("", "wt-pgdump-*")
+func pgDump(ctx context.Context, pgURL, snapshot string) (string, error) {
+	name, err := tempPath("wt-pgdump-*")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	name := f.Name()
-	_ = f.Close()
-	defer os.Remove(name)
 	// A lock wait timeout: a migration queued behind our snapshot would otherwise wait on pg_dump forever.
 	args := []string{"--format=custom", "--no-owner", "--lock-wait-timeout=60s", "--file=" + name, "--dbname=" + pgURL}
 	if snapshot != "" {
 		args = append(args, "--snapshot="+snapshot)
 	}
 	if _, err := runCmd(ctx, pgDumpBin(), args...); err != nil {
-		return nil, err
+		os.Remove(name)
+		return "", err
 	}
-	return os.ReadFile(name)
+	return name, nil
 }
 
 // pgRestoreInto restores a custom-format dump; force adds --clean --if-exists.
-func pgRestoreInto(ctx context.Context, dump []byte, pgURL string, force bool) error {
-	f, err := os.CreateTemp("", "wt-pgrestore-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(dump); err != nil {
-		return err
-	}
-	_ = f.Close()
+func pgRestoreInto(ctx context.Context, dumpPath, pgURL string, force bool) error {
 	args := []string{"--no-owner", "--exit-on-error", "--dbname=" + pgURL}
 	if force {
 		args = append(args, "--clean", "--if-exists")
 	}
-	_, err = runCmd(ctx, envOr("WT_PG_RESTORE", "pg_restore"), append(args, f.Name())...)
+	_, err := runCmd(ctx, envOr("WT_PG_RESTORE", "pg_restore"), append(args, dumpPath)...)
 	return err
 }
 
@@ -215,8 +203,9 @@ func createBackup(ctx context.Context, d Dest, secret string, incremental, wait 
 	if err != nil {
 		return m, err
 	}
+	defer os.Remove(dump)
 	_ = tx.Rollback(ctx)
-	obj, err := putObject(ctx, d, m.ID, secret, "postgres.dump.enc", dump)
+	obj, err := putObjectFile(ctx, d, m.ID, secret, "postgres.dump.enc", dump)
 	if err != nil {
 		return m, err
 	}
@@ -237,14 +226,11 @@ func verifyBackup(ctx context.Context, d Dest, secret string, m Manifest) error 
 	if err := verifyObjects(ctx, d, m); err != nil {
 		return err
 	}
-	sealed, err := d.Get(ctx, path.Join(m.ID, "postgres.dump.enc"))
+	dump, err := getObjectFile(ctx, d, m.ID, secret, "postgres.dump.enc")
 	if err != nil {
 		return err
 	}
-	dump, err := openObject(secret, "postgres.dump.enc", sealed)
-	if err != nil {
-		return err
-	}
+	defer os.Remove(dump)
 	if os.Getenv("WT_VERIFY_LOCAL") == "1" {
 		// The restore (index builds, WAL, a forced checkpoint on CREATE DATABASE) must not compete with the
 		// API for wt-postgres's one CPU; a private cluster inside this container takes that load instead.
@@ -269,7 +255,7 @@ func verifyBackup(ctx context.Context, d Dest, secret string, m Manifest) error 
 	return restoreAndCompare(ctx, dump, scratchURL, m)
 }
 
-func restoreAndCompare(ctx context.Context, dump []byte, scratchURL string, m Manifest) error {
+func restoreAndCompare(ctx context.Context, dump string, scratchURL string, m Manifest) error {
 	if err := pgRestoreInto(ctx, dump, scratchURL, false); err != nil {
 		return err
 	}

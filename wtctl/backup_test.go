@@ -1,11 +1,124 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+// sealObject is the older single-blob format (gzip, one AES-GCM seal; nonce || ciphertext), kept
+// here to prove that objects written before the streamed format still open.
+func sealObject(secret, name string, plain []byte) ([]byte, error) {
+	gcm, err := newGCM(secret, name)
+	if err != nil {
+		return nil, err
+	}
+	var z bytes.Buffer
+	zw := gzip.NewWriter(&z)
+	_, _ = zw.Write(plain)
+	_ = zw.Close()
+	nonce := make([]byte, gcm.NonceSize())
+	_, _ = rand.Read(nonce)
+	return gcm.Seal(nonce, nonce, z.Bytes(), []byte(name)), nil
+}
+
+// putObject stores plain through the streamed path.
+func putObject(ctx context.Context, d Dest, id, secret, name string, plain []byte) (Object, error) {
+	p := filepath.Join(os.TempDir(), "wt-test-"+id+"-"+name)
+	if err := os.WriteFile(p, plain, 0o600); err != nil {
+		return Object{}, err
+	}
+	defer os.Remove(p)
+	return putObjectFile(ctx, d, id, secret, name, p)
+}
+
+func openBytes(t *testing.T, secret, name string, sealed []byte) ([]byte, error) {
+	t.Helper()
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "in"), filepath.Join(dir, "out")
+	if err := os.WriteFile(src, sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := openFile(secret, name, src, dst); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(dst)
+}
+
+func sealBytes(t *testing.T, secret, name string, plain []byte) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "in"), filepath.Join(dir, "out")
+	if err := os.WriteFile(src, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sealFile(secret, name, src, dst); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(dst)
+	return b
+}
+
+func TestStreamedObjectRoundTripsAcrossChunks(t *testing.T) {
+	for _, n := range []int{0, 1, chunkSize - 1, chunkSize, chunkSize + 1, 2*chunkSize + 7} {
+		plain := make([]byte, n)
+		_, _ = rand.Read(plain)
+		sealed := sealBytes(t, "k", "postgres.dump.enc", plain)
+		got, err := openBytes(t, "k", "postgres.dump.enc", sealed)
+		if err != nil || !bytes.Equal(got, plain) {
+			t.Fatalf("n=%d: roundtrip err=%v equal=%v", n, err, bytes.Equal(got, plain))
+		}
+		if _, err := openBytes(t, "other", "postgres.dump.enc", sealed); err == nil {
+			t.Fatalf("n=%d: wrong key opened", n)
+		}
+		if _, err := openBytes(t, "k", "x.enc", sealed); err == nil {
+			t.Fatalf("n=%d: wrong name opened", n)
+		}
+	}
+}
+
+func TestStreamedObjectDetectsTamperTruncationAndReorder(t *testing.T) {
+	plain := make([]byte, 2*chunkSize+10)
+	_, _ = rand.Read(plain)
+	sealed := sealBytes(t, "k", "n", plain)
+	flipped := append([]byte(nil), sealed...)
+	flipped[len(flipped)/2] ^= 1
+	if _, err := openBytes(t, "k", "n", flipped); err == nil {
+		t.Fatal("flipped byte must fail")
+	}
+	hdr, per := len(streamMagic)+4, 4+chunkSize+16
+	if _, err := openBytes(t, "k", "n", sealed[:hdr+per]); err == nil { // whole chunks dropped at the end
+		t.Fatal("dropped tail chunks must fail")
+	}
+	if _, err := openBytes(t, "k", "n", sealed[:len(sealed)-3]); err == nil {
+		t.Fatal("cut chunk must fail")
+	}
+	swapped := append([]byte(nil), sealed[:hdr]...)
+	swapped = append(swapped, sealed[hdr+per:hdr+2*per]...)
+	swapped = append(swapped, sealed[hdr:hdr+per]...)
+	swapped = append(swapped, sealed[hdr+2*per:]...)
+	if _, err := openBytes(t, "k", "n", swapped); err == nil {
+		t.Fatal("reordered chunks must fail")
+	}
+}
+
+func TestOlderSingleBlobObjectsStillOpen(t *testing.T) {
+	old, _ := sealObject("k", "postgres.dump.enc", []byte("legacy dump"))
+	got, err := openBytes(t, "k", "postgres.dump.enc", old)
+	if err != nil || string(got) != "legacy dump" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
 
 type recordingDest struct {
 	Dest

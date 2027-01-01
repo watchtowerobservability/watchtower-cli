@@ -54,6 +54,9 @@ type Manifest struct {
 type Dest interface {
 	Put(ctx context.Context, key string, data []byte) error
 	Get(ctx context.Context, key string) ([]byte, error)
+	// PutFile and GetFile move big objects between the destination and a local file, streamed.
+	PutFile(ctx context.Context, key, src string) error
+	GetFile(ctx context.Context, key, dst string) error
 	List(ctx context.Context, prefix string) ([]string, error)
 	Delete(ctx context.Context, key string) error
 	// URL is the destination as given, used to build the ClickHouse BACKUP target.
@@ -74,6 +77,35 @@ func (d fileDest) Put(_ context.Context, key string, data []byte) error {
 
 func (d fileDest) Get(_ context.Context, key string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(d.dir, filepath.FromSlash(key)))
+}
+
+func (d fileDest) PutFile(ctx context.Context, key, src string) error {
+	p := filepath.Join(d.dir, filepath.FromSlash(key))
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		return err
+	}
+	return copyFile(src, p)
+}
+
+func (d fileDest) GetFile(ctx context.Context, key, dst string) error {
+	return copyFile(filepath.Join(d.dir, filepath.FromSlash(key)), dst)
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func (d fileDest) Delete(_ context.Context, key string) error {
@@ -132,28 +164,6 @@ func newGCM(secret, name string) (cipher.AEAD, error) {
 	return cipher.NewGCM(blk)
 }
 
-// sealObject gzips then encrypts with AES-256-GCM; output is nonce || ciphertext.
-// shortcut: whole object in memory; stream in chunks if dumps outgrow RAM.
-func sealObject(secret, name string, plain []byte) ([]byte, error) {
-	gcm, err := newGCM(secret, name)
-	if err != nil {
-		return nil, err
-	}
-	var z bytes.Buffer
-	zw := gzip.NewWriter(&z)
-	if _, err := zw.Write(plain); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-	return gcm.Seal(nonce, nonce, z.Bytes(), []byte(name)), nil
-}
-
 func openObject(secret, name string, sealed []byte) ([]byte, error) {
 	gcm, err := newGCM(secret, name)
 	if err != nil {
@@ -171,20 +181,6 @@ func openObject(secret, name string, sealed []byte) ([]byte, error) {
 		return nil, err
 	}
 	return io.ReadAll(zr)
-}
-
-func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-
-// putObject stores one encrypted object and returns its manifest entry.
-func putObject(ctx context.Context, d Dest, id, secret, name string, plain []byte) (Object, error) {
-	sealed, err := sealObject(secret, name, plain)
-	if err != nil {
-		return Object{}, err
-	}
-	if err := d.Put(ctx, path.Join(id, name), sealed); err != nil {
-		return Object{}, err
-	}
-	return Object{Name: name, SHA256: sha(sealed), Bytes: int64(len(sealed))}, nil
 }
 
 // writeManifest is always the last write of a backup.
@@ -236,27 +232,78 @@ func pruneSet(ms []Manifest, now time.Time, window time.Duration) []Manifest {
 	return out
 }
 
+// Prune limits per run: a huge backlog is worked off over several nights, and a prune that cannot
+// delete most of what it tried is a failure worth a page.
+const (
+	pruneMaxKeys     = 200000
+	pruneMaxFailures = 100
+)
+
+// manyDeleter is implemented by destinations with a bulk delete; it returns the keys it could not delete.
+type manyDeleter interface {
+	DeleteMany(ctx context.Context, keys []string) []string
+}
+
+func deleteKeys(ctx context.Context, d Dest, keys []string) []string {
+	if md, ok := d.(manyDeleter); ok {
+		return md.DeleteMany(ctx, keys)
+	}
+	var failed []string
+	for _, k := range keys {
+		if d.Delete(ctx, k) != nil {
+			failed = append(failed, k)
+		}
+	}
+	return failed
+}
+
+// pruneBackups deletes backups past the window, best effort: a key that cannot be deleted is logged and the
+// run goes on. A backup keeps its manifest until all its other objects are gone, so a leftover is found and
+// retried by the next run. It stops after pruneMaxKeys keys (the next run continues) and fails when
+// listing fails or more than pruneMaxFailures keys could not be deleted.
 func pruneBackups(ctx context.Context, d Dest, now time.Time, window time.Duration) ([]string, error) {
 	ms, err := listManifests(ctx, d)
 	if err != nil {
 		return nil, err
 	}
 	var gone []string
+	var failed, tried int
 	for _, m := range pruneSet(ms, now, window) {
+		if tried >= pruneMaxKeys || ctx.Err() != nil {
+			fmt.Fprintf(os.Stderr, "wt-backup: prune stopped after %d keys; the next run continues\n", tried)
+			break
+		}
 		keys, err := d.List(ctx, m.ID+"/")
 		if err != nil {
-			return gone, err
+			fmt.Fprintf(os.Stderr, "wt-backup: prune: list %s: %v\n", m.ID, err)
+			failed++
+			continue
 		}
-		// Manifest first: a half-deleted backup then no longer exists.
-		sort.SliceStable(keys, func(i, j int) bool {
-			return strings.HasSuffix(keys[i], "/manifest.json") && !strings.HasSuffix(keys[j], "/manifest.json")
-		})
+		var rest, manifest []string
 		for _, k := range keys {
-			if err := d.Delete(ctx, k); err != nil {
-				return gone, err
+			if strings.HasSuffix(k, "/manifest.json") {
+				manifest = append(manifest, k)
+			} else {
+				rest = append(rest, k)
 			}
 		}
-		gone = append(gone, m.ID)
+		tried += len(keys)
+		bad := deleteKeys(ctx, d, rest)
+		if len(bad) == 0 {
+			bad = deleteKeys(ctx, d, manifest)
+		}
+		for _, k := range bad {
+			fmt.Fprintf(os.Stderr, "wt-backup: prune: could not delete %s\n", k)
+		}
+		if failed += len(bad); len(bad) == 0 {
+			gone = append(gone, m.ID)
+		}
+	}
+	if failed > 0 {
+		fmt.Fprintf(os.Stderr, "wt-backup: prune left %d keys undeleted (retried next run)\n", failed)
+	}
+	if failed > pruneMaxFailures {
+		return gone, fmt.Errorf("prune failed to delete %d keys", failed)
 	}
 	return gone, nil
 }
@@ -267,15 +314,29 @@ func verifyObjects(ctx context.Context, d Dest, m Manifest) error {
 		if o.SHA256 == "" {
 			continue // server-side ClickHouse backup: the server verifies it on restore
 		}
-		b, err := d.Get(ctx, path.Join(m.ID, o.Name))
+		got, err := objectSHA(ctx, d, path.Join(m.ID, o.Name))
 		if err != nil {
 			return fmt.Errorf("object %s: %w", o.Name, err)
 		}
-		if got := sha(b); got != o.SHA256 {
+		if got != o.SHA256 {
 			return fmt.Errorf("object %s is corrupt: sha256 %s, manifest %s", o.Name, got, o.SHA256)
 		}
 	}
 	return nil
+}
+
+// objectSHA hashes a stored object through a temp file, so memory stays flat.
+func objectSHA(ctx context.Context, d Dest, key string) (string, error) {
+	tmp, err := tempPath("wt-verify-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp)
+	if err := d.GetFile(ctx, key, tmp); err != nil {
+		return "", err
+	}
+	sum, _, err := fileSHA(tmp)
+	return sum, err
 }
 
 func backupMain(ctx context.Context, args []string, out io.Writer) error {

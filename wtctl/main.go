@@ -53,6 +53,7 @@ func main() {
 	for name, run := range map[string]func(context.Context, []string, io.Writer) error{
 		"sourcemaps":     sourcemapsMain,
 		"debug-files":    debugFilesMain,
+		"symbols":        symbolsMain,
 		"profile":        profileMain,
 		"size":           sizeMain,
 		"checks":         checksMain,
@@ -135,6 +136,7 @@ func main() {
 		"agents":         agentsMain,
 		"hosts":          hostsMain,
 		"receivers":      receiversMain,
+		"action":         actionMain,
 		"oncall":         oncallMain,
 		"checkins":       checkinsMain,
 		"keys":           keysMain,
@@ -212,6 +214,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: wtctl send-test --endpoint <url> --key <wti_...> [--protocol grpc|http]")
 	fmt.Fprintln(w, "       wtctl sourcemaps upload <dir> --api <url> --key <key> --project <id> [--release <version>]")
 	fmt.Fprintln(w, "       wtctl debug-files upload <path>... --api <url> --key <key> --project <id> [--release <version>]")
+	fmt.Fprintln(w, "       "+symbolsUsage[len("usage: "):])
 	fmt.Fprintln(w, "       "+profileUsage[len("usage: "):])
 	fmt.Fprintln(w, "       wtctl checks run--api <url> --key <key> --project <id> [--tag ci] [--wait] [--timeout 5m] [--junit out.xml]")
 	fmt.Fprintln(w, "       "+ciUsage[len("usage: "):])

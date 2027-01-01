@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"strings"
 	"time"
 
@@ -67,14 +66,11 @@ func restoreMain(ctx context.Context, args []string, out io.Writer) error {
 	}
 	secret := os.Getenv("WT_BACKUP_KEY")
 	if doPG {
-		sealed, err := d.Get(ctx, path.Join(m.ID, "postgres.dump.enc"))
+		dump, err := getObjectFile(ctx, d, m.ID, secret, "postgres.dump.enc")
 		if err != nil {
 			return err
 		}
-		dump, err := openObject(secret, "postgres.dump.enc", sealed)
-		if err != nil {
-			return err
-		}
+		defer os.Remove(dump)
 		if err := pgRestoreInto(ctx, dump, pgURL, *force); err != nil {
 			return err
 		}

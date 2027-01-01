@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.0 (2027-01-01)
+
+- `wtctl symbols upload` takes `--kind pdb|dsym|dwarf|elf-buildid|godot` next to `auto`: it uploads only the files of that kind (Rust PDB, macOS dSYM, Linux DWARF, ELF with a GNU build id, Godot export and GDExtension libraries) and says why it skipped the others. Use it from CI on macOS, Windows or Linux for the Tauri, crash and Godot SDKs.
+
 ## 0.19.0 (2026-12-20)
 
 ### Fixed

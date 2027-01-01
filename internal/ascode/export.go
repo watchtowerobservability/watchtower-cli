@@ -154,6 +154,7 @@ func ExportDoc(k *Kind, name string, body map[string]any) Doc {
 		}
 	}
 	sealedSecrets(k, name, body, spec)
+	actionExport(k, name, body, spec)
 	return Doc{APIVersion: APIVersion, Kind: k.Name, Metadata: Metadata{Name: name}, Spec: spec}
 }
 
